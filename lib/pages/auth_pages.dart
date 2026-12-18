@@ -80,8 +80,8 @@ class StatusPage extends StatelessWidget {
                   children: [
                     CircleAvatar(
                       radius: 36,
-                      backgroundColor: Colors.red.withValues(alpha: 0.1),
-                      child: Icon(icon, size: 36, color: Colors.red),
+                      backgroundColor: AppColors.error.withValues(alpha: 0.1),
+                      child: Icon(icon, size: 36, color: AppColors.error),
                     ),
                     const SizedBox(height: 20),
                     Text(
@@ -93,7 +93,7 @@ class StatusPage extends StatelessWidget {
                     Text(
                       message,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.black54),
+                      style: const TextStyle(color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: 24),
                     OutlinedButton.icon(

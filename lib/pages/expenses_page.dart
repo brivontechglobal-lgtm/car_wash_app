@@ -54,12 +54,12 @@ class ExpensesPage extends StatelessWidget {
                           vertical: 6,
                         ),
                         leading: CircleAvatar(
-                          backgroundColor: Colors.orange.withValues(
+                          backgroundColor: AppColors.warning.withValues(
                             alpha: 0.12,
                           ),
                           child: const Icon(
                             Icons.payments_outlined,
-                            color: Colors.orange,
+                            color: AppColors.warning,
                           ),
                         ),
                         title: Text(
@@ -73,7 +73,7 @@ class ExpensesPage extends StatelessWidget {
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
-                            color: Colors.red,
+                            color: AppColors.error,
                           ),
                         ),
                       ),

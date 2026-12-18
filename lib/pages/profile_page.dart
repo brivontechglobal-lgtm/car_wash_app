@@ -37,11 +37,11 @@ class ProfilePage extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 28,
-                    backgroundColor: _brand,
+                    backgroundColor: AppColors.primary,
                     child: Text(
                       email[0].toUpperCase(),
                       style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.onPrimary,
                         fontSize: 22,
                         fontWeight: FontWeight.w700,
                       ),
@@ -65,7 +65,7 @@ class ProfilePage extends StatelessWidget {
                           user.uid,
                           style: const TextStyle(
                             fontSize: 12,
-                            color: Colors.black54,
+                            color: AppColors.textSecondary,
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),

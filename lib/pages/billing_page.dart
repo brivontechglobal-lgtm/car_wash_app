@@ -76,10 +76,12 @@ class BillingPage extends StatelessWidget {
                           vertical: 6,
                         ),
                         leading: CircleAvatar(
-                          backgroundColor: Colors.green.withValues(alpha: 0.12),
+                          backgroundColor: AppColors.success.withValues(
+                            alpha: 0.12,
+                          ),
                           child: const Icon(
                             Icons.receipt_long,
-                            color: Colors.green,
+                            color: AppColors.success,
                           ),
                         ),
                         title: Text(

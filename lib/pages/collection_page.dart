@@ -71,8 +71,10 @@ class CollectionPage extends StatelessWidget {
                           vertical: 6,
                         ),
                         leading: CircleAvatar(
-                          backgroundColor: _brand.withValues(alpha: 0.1),
-                          child: Icon(icon, color: _brand),
+                          backgroundColor: AppColors.primary.withValues(
+                            alpha: 0.1,
+                          ),
+                          child: Icon(icon, color: AppColors.primary),
                         ),
                         title: Text(
                           name,
@@ -88,7 +90,7 @@ class CollectionPage extends StatelessWidget {
                                 trailingLabel!,
                                 style: const TextStyle(
                                   fontSize: 11,
-                                  color: Colors.black54,
+                                  color: AppColors.textSecondary,
                                 ),
                               ),
                             Text(
@@ -96,7 +98,7 @@ class CollectionPage extends StatelessWidget {
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
-                                color: _brand,
+                                color: AppColors.primary,
                               ),
                             ),
                           ],

@@ -5,7 +5,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
+import 'constants/app_colors.dart';
+import 'constants/app_images.dart';
+import 'constants/app_theme.dart';
 import 'firebase_options.dart';
 
 part 'pages/login_page.dart';
@@ -30,87 +34,15 @@ Future<void> main() async {
   runApp(const CarWashApp());
 }
 
-const _brand = Color(0xFF1565C0);
-const _brandDark = Color(0xFF0D3C7A);
-const _bg = Color(0xFFF4F6FA);
-const _border = Color(0xFFE3E8EF);
-
 class CarWashApp extends StatelessWidget {
   const CarWashApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final scheme = ColorScheme.fromSeed(seedColor: _brand);
     return MaterialApp(
       title: 'CarWash',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: scheme,
-        useMaterial3: true,
-        scaffoldBackgroundColor: _bg,
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          centerTitle: false,
-        ),
-        cardTheme: CardThemeData(
-          elevation: 0,
-          color: Colors.white,
-          margin: EdgeInsets.zero,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: const BorderSide(color: _border),
-          ),
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: 14,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: _border),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: _border),
-          ),
-        ),
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-        ),
-        outlinedButtonTheme: OutlinedButtonThemeData(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-        ),
-        dialogTheme: DialogThemeData(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-        ),
-        navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          indicatorColor: _brand.withValues(alpha: 0.12),
-        ),
-        navigationRailTheme: NavigationRailThemeData(
-          backgroundColor: Colors.white,
-          indicatorColor: _brand.withValues(alpha: 0.12),
-        ),
-      ),
+      theme: AppTheme.light,
       home: StreamBuilder<User?>(
         stream: FirebaseAuth.instance.authStateChanges(),
         builder: (context, snapshot) {
@@ -150,6 +82,32 @@ DateTime periodStart(String period) {
       return today.subtract(Duration(days: now.weekday - 1));
     default:
       return today;
+  }
+}
+
+class AppSvgIcon extends StatelessWidget {
+  const AppSvgIcon(
+    this.assetPath, {
+    super.key,
+    this.size = 22,
+    this.color,
+  });
+
+  final String assetPath;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = color ?? IconTheme.of(context).color;
+    return SvgPicture.asset(
+      assetPath,
+      width: size,
+      height: size,
+      colorFilter: tint == null
+          ? null
+          : ColorFilter.mode(tint, BlendMode.srcIn),
+    );
   }
 }
 
@@ -237,7 +195,9 @@ class PageHeader extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       subtitle!,
-                      style: t.bodyMedium?.copyWith(color: Colors.black54),
+                      style: t.bodyMedium?.copyWith(
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                   ),
               ],
@@ -264,8 +224,8 @@ class EmptyState extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 36,
-            backgroundColor: _brand.withValues(alpha: 0.08),
-            child: Icon(icon, size: 34, color: _brand),
+            backgroundColor: AppColors.primary.withValues(alpha: 0.08),
+            child: Icon(icon, size: 34, color: AppColors.primary),
           ),
           const SizedBox(height: 14),
           Text(text, style: Theme.of(context).textTheme.titleMedium),
@@ -281,7 +241,7 @@ class StatCard extends StatelessWidget {
     required this.title,
     required this.value,
     required this.icon,
-    this.color = _brand,
+    this.color = AppColors.primary,
   });
 
   final String title;
@@ -312,7 +272,9 @@ class StatCard extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: t.labelMedium?.copyWith(color: Colors.black54),
+                    style: t.labelMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
@@ -354,8 +316,8 @@ class LicenseCard extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: LinearGradient(
           colors: low
-              ? [const Color(0xFFB71C1C), const Color(0xFFE53935)]
-              : [_brandDark, _brand],
+              ? [AppColors.licenseLowStart, AppColors.licenseLowEnd]
+              : [AppColors.primaryDark, AppColors.primary],
         ),
         borderRadius: BorderRadius.circular(18),
       ),
@@ -364,17 +326,23 @@ class LicenseCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.verified_user_outlined, color: Colors.white70),
+              const Icon(
+                Icons.verified_user_outlined,
+                color: AppColors.onPrimaryMuted,
+              ),
               const SizedBox(width: 8),
               const Text(
                 'License',
-                style: TextStyle(color: Colors.white70, fontSize: 14),
+                style: TextStyle(color: AppColors.onPrimaryMuted, fontSize: 14),
               ),
               const Spacer(),
               Text(
                 '$planDays-day plan'
                 '${extensionDays > 0 ? '  +$extensionDays ext.' : ''}',
-                style: const TextStyle(color: Colors.white70, fontSize: 13),
+                style: const TextStyle(
+                  color: AppColors.onPrimaryMuted,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
@@ -382,7 +350,7 @@ class LicenseCard extends StatelessWidget {
           Text(
             '$remaining days left',
             style: const TextStyle(
-              color: Colors.white,
+              color: AppColors.onPrimary,
               fontSize: 30,
               fontWeight: FontWeight.w700,
             ),
@@ -390,7 +358,7 @@ class LicenseCard extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             'Expires ${fmtDate(expiresAt.toLocal())}',
-            style: const TextStyle(color: Colors.white70),
+            style: const TextStyle(color: AppColors.onPrimaryMuted),
           ),
           const SizedBox(height: 14),
           ClipRRect(
@@ -398,8 +366,8 @@ class LicenseCard extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress,
               minHeight: 8,
-              backgroundColor: Colors.white24,
-              valueColor: const AlwaysStoppedAnimation(Colors.white),
+              backgroundColor: AppColors.onPrimaryTrack,
+              valueColor: const AlwaysStoppedAnimation(AppColors.onPrimary),
             ),
           ),
         ],
@@ -583,13 +551,13 @@ class _LoginPageState extends State<LoginPage> {
                       padding: const EdgeInsets.all(14),
                       margin: const EdgeInsets.only(bottom: 16),
                       decoration: BoxDecoration(
-                        color: _brand.withValues(alpha: 0.1),
+                        color: AppColors.primary.withValues(alpha: 0.1),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
                         Icons.local_car_wash,
                         size: 36,
-                        color: _brand,
+                        color: AppColors.primary,
                       ),
                     ),
                   ),
@@ -600,7 +568,7 @@ class _LoginPageState extends State<LoginPage> {
                 const SizedBox(height: 4),
                 Text(
                   'Sign in to manage your car wash',
-                  style: t.bodyMedium?.copyWith(color: Colors.black54),
+                  style: t.bodyMedium?.copyWith(color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 24),
                 TextField(
@@ -687,7 +655,7 @@ class _LoginPageState extends State<LoginPage> {
                       gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [_brandDark, _brand],
+                        colors: [AppColors.primaryDark, AppColors.primary],
                       ),
                     ),
                     alignment: Alignment.center,
@@ -698,13 +666,13 @@ class _LoginPageState extends State<LoginPage> {
                         Icon(
                           Icons.local_car_wash,
                           size: 96,
-                          color: Colors.white,
+                          color: AppColors.onPrimary,
                         ),
                         SizedBox(height: 24),
                         Text(
                           'CarWash Management',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: AppColors.onPrimary,
                             fontSize: 34,
                             fontWeight: FontWeight.w700,
                           ),
@@ -712,7 +680,10 @@ class _LoginPageState extends State<LoginPage> {
                         SizedBox(height: 12),
                         Text(
                           'Billing • Products • Accounts • Reports',
-                          style: TextStyle(color: Colors.white70, fontSize: 16),
+                          style: TextStyle(
+                            color: AppColors.onPrimaryMuted,
+                            fontSize: 16,
+                          ),
                         ),
                       ],
                     ),
@@ -742,20 +713,58 @@ class _LoginPageState extends State<LoginPage> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _Dest {
-  const _Dest(this.label, this.icon, this.selectedIcon);
+  const _Dest(
+    this.label,
+    this.icon,
+    this.selectedIcon, {
+    this.svgAsset,
+  });
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+  final String? svgAsset;
+
+  Widget buildIcon({required bool selected, required Color color}) {
+    if (svgAsset != null) {
+      return AppSvgIcon(svgAsset!, size: 20, color: color);
+    }
+    return Icon(selected ? selectedIcon : icon, size: 21, color: color);
+  }
 }
 
 // Page order: 0 Dashboard, 1 Billing, 2 Products, 3 Accounts,
 // 4 Expenses, 5 Reports, 6 Profile
 const _dests = [
-  _Dest('Dashboard', Icons.dashboard_outlined, Icons.dashboard),
-  _Dest('Billing', Icons.receipt_long_outlined, Icons.receipt_long),
-  _Dest('Products', Icons.inventory_2_outlined, Icons.inventory_2),
-  _Dest('Accounts', Icons.people_outline, Icons.people),
-  _Dest('Expenses', Icons.payments_outlined, Icons.payments),
+  _Dest(
+    'Dashboard',
+    Icons.dashboard_outlined,
+    Icons.dashboard,
+    svgAsset: AppImages.dashboardGrid,
+  ),
+  _Dest(
+    'Billing',
+    Icons.receipt_long_outlined,
+    Icons.receipt_long,
+    svgAsset: AppImages.billsReceipt,
+  ),
+  _Dest(
+    'Products',
+    Icons.inventory_2_outlined,
+    Icons.inventory_2,
+    svgAsset: AppImages.productsBox,
+  ),
+  _Dest(
+    'Accounts',
+    Icons.people_outline,
+    Icons.people,
+    svgAsset: AppImages.accountsGroup,
+  ),
+  _Dest(
+    'Expenses',
+    Icons.payments_outlined,
+    Icons.payments,
+    svgAsset: AppImages.addExpense,
+  ),
   _Dest('Reports', Icons.bar_chart_outlined, Icons.bar_chart),
   _Dest('Profile', Icons.person_outline, Icons.person),
 ];
@@ -775,7 +784,10 @@ class _MainShellState extends State<MainShell> {
           children: [
             for (final i in [4, 5, 6])
               ListTile(
-                leading: Icon(_dests[i].icon),
+                leading: _dests[i].buildIcon(
+                  selected: false,
+                  color: AppColors.textPrimary,
+                ),
                 title: Text(_dests[i].label),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -862,7 +874,7 @@ class _MainShellState extends State<MainShell> {
     ];
 
     final body = ColoredBox(
-      color: _bg,
+      color: AppColors.background,
       child: SafeArea(top: false, child: pages[_index]),
     );
 
@@ -881,7 +893,20 @@ class _MainShellState extends State<MainShell> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.local_car_wash, color: _brand, size: 30),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      alignment: Alignment.center,
+                      child: const AppSvgIcon(
+                        AppImages.carWash,
+                        size: 20,
+                        color: AppColors.onPrimary,
+                      ),
+                    ),
                     if (extended) ...[
                       const SizedBox(width: 10),
                       const Text(
@@ -889,7 +914,7 @@ class _MainShellState extends State<MainShell> {
                         style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w700,
-                          color: _brand,
+                          color: AppColors.textPrimary,
                         ),
                       ),
                     ],
@@ -901,10 +926,27 @@ class _MainShellState extends State<MainShell> {
                   alignment: Alignment.bottomCenter,
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 16),
-                    child: IconButton(
-                      onPressed: () => FirebaseAuth.instance.signOut(),
-                      tooltip: 'Sign out',
-                      icon: const Icon(Icons.logout),
+                    child: Tooltip(
+                      message: 'Sign out',
+                      child: InkWell(
+                        onTap: () => FirebaseAuth.instance.signOut(),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          alignment: Alignment.center,
+                          child: const AppSvgIcon(
+                            AppImages.logout,
+                            size: 18,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -912,13 +954,19 @@ class _MainShellState extends State<MainShell> {
               destinations: [
                 for (final d in _dests)
                   NavigationRailDestination(
-                    icon: Icon(d.icon),
-                    selectedIcon: Icon(d.selectedIcon),
+                    icon: d.buildIcon(
+                      selected: false,
+                      color: AppColors.navInactive,
+                    ),
+                    selectedIcon: d.buildIcon(
+                      selected: true,
+                      color: AppColors.primary,
+                    ),
                     label: Text(d.label),
                   ),
               ],
             ),
-            const VerticalDivider(width: 1, color: _border),
+            const VerticalDivider(width: 1, color: AppColors.border),
             Expanded(child: body),
           ],
         ),
@@ -929,41 +977,97 @@ class _MainShellState extends State<MainShell> {
     final navIndex = _index < 4 ? _index : 4;
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 62,
+        titleSpacing: 16,
         title: Row(
           children: [
-            const Icon(Icons.local_car_wash, color: _brand),
-            const SizedBox(width: 8),
-            Text(_dests[_index].label),
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              alignment: Alignment.center,
+              child: const AppSvgIcon(
+                AppImages.carWash,
+                size: 20,
+                color: AppColors.onPrimary,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text(
+              _dests[_index].label,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
           ],
         ),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, color: _border),
+          child: Divider(height: 1, color: AppColors.border),
         ),
         actions: [
-          IconButton(
-            onPressed: () => FirebaseAuth.instance.signOut(),
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(
+              child: Tooltip(
+                message: 'Sign out',
+                child: InkWell(
+                  onTap: () => FirebaseAuth.instance.signOut(),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    alignment: Alignment.center,
+                    child: const AppSvgIcon(
+                      AppImages.logout,
+                      size: 18,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),
       body: body,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: navIndex,
-        onDestinationSelected: (v) => v == 4 ? _openMore() : _go(v),
-        destinations: [
-          for (final i in [0, 1, 2, 3])
-            NavigationDestination(
-              icon: Icon(_dests[i].icon),
-              selectedIcon: Icon(_dests[i].selectedIcon),
-              label: _dests[i].label,
+      bottomNavigationBar: Container(
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.border)),
+        ),
+        child: NavigationBar(
+          selectedIndex: navIndex,
+          onDestinationSelected: (v) => v == 4 ? _openMore() : _go(v),
+          destinations: [
+            for (final i in [0, 1, 2, 3])
+              NavigationDestination(
+                icon: _dests[i].buildIcon(
+                  selected: false,
+                  color: AppColors.navInactive,
+                ),
+                selectedIcon: _dests[i].buildIcon(
+                  selected: true,
+                  color: AppColors.primary,
+                ),
+                label: _dests[i].label,
+              ),
+            const NavigationDestination(
+              icon: Icon(Icons.more_horiz, size: 22),
+              label: 'More',
             ),
-          const NavigationDestination(
-            icon: Icon(Icons.more_horiz),
-            label: 'More',
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1080,7 +1184,7 @@ class _BillDialogState extends State<_BillDialog> {
               else ...[
                 Text(
                   'No customer account yet — add one:',
-                  style: t.bodySmall?.copyWith(color: Colors.black54),
+                  style: t.bodySmall?.copyWith(color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1126,7 +1230,7 @@ class _BillDialogState extends State<_BillDialog> {
               else ...[
                 Text(
                   'No product yet — add one:',
-                  style: t.bodySmall?.copyWith(color: Colors.black54),
+                  style: t.bodySmall?.copyWith(color: AppColors.textSecondary),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1159,7 +1263,7 @@ class _BillDialogState extends State<_BillDialog> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: _brand.withValues(alpha: 0.08),
+                  color: AppColors.primary.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(
@@ -1171,7 +1275,7 @@ class _BillDialogState extends State<_BillDialog> {
                       style: const TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
-                        color: _brand,
+                        color: AppColors.primary,
                       ),
                     ),
                   ],
@@ -1281,19 +1385,21 @@ class _ReportsPageState extends State<ReportsPage> {
                               title: 'Sales / income',
                               value: money(income),
                               icon: Icons.trending_up,
-                              color: Colors.green,
+                              color: AppColors.success,
                             ),
                             StatCard(
                               title: 'Expenses',
                               value: money(expense),
                               icon: Icons.trending_down,
-                              color: Colors.orange,
+                              color: AppColors.warning,
                             ),
                             StatCard(
                               title: 'Net profit',
                               value: money(net),
                               icon: Icons.savings_outlined,
-                              color: net >= 0 ? Colors.teal : Colors.red,
+                              color: net >= 0
+                                  ? AppColors.positive
+                                  : AppColors.error,
                             ),
                             StatCard(
                               title: 'Bills',
@@ -1319,14 +1425,14 @@ class _ReportsPageState extends State<ReportsPage> {
                                   label: 'Income',
                                   value: income,
                                   ratio: income / maxV,
-                                  color: Colors.green,
+                                  color: AppColors.success,
                                 ),
                                 const SizedBox(height: 14),
                                 _Bar(
                                   label: 'Expenses',
                                   value: expense,
                                   ratio: expense / maxV,
-                                  color: Colors.orange,
+                                  color: AppColors.warning,
                                 ),
                               ],
                             ),
