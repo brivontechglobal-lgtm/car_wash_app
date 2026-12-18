@@ -11,7 +11,7 @@ class ExpensesPage extends StatelessWidget {
           PageHeader(
             title: 'Expenses',
             action: FilledButton.icon(
-              onPressed: () => _showCreate(context),
+              onPressed: () => showAddExpenseDialog(context),
               icon: const Icon(Icons.add),
               label: const Text('Add Expense'),
             ),
@@ -88,33 +88,34 @@ class ExpensesPage extends StatelessWidget {
     );
   }
 
-  Future<void> _showCreate(BuildContext context) async {
-    final r = await showFieldsDialog(
-      context,
-      title: 'Add Expense',
-      fields: const [
-        FieldSpec(
-          'category',
-          'Category',
-          required: true,
-          icon: Icons.category_outlined,
-        ),
-        FieldSpec(
-          'amount',
-          'Amount',
-          numeric: true,
-          required: true,
-          icon: Icons.currency_rupee,
-        ),
-        FieldSpec('note', 'Note', icon: Icons.notes),
-      ],
-    );
-    if (r == null) return;
-    await FirebaseFirestore.instance.collection('expenses').add({
-      'category': r['category'],
-      'amount': num.tryParse(r['amount']!) ?? 0,
-      'note': r['note'],
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-  }
+}
+
+Future<void> showAddExpenseDialog(BuildContext context) async {
+  final r = await showFieldsDialog(
+    context,
+    title: 'Add Expense',
+    fields: const [
+      FieldSpec(
+        'category',
+        'Category',
+        required: true,
+        icon: Icons.category_outlined,
+      ),
+      FieldSpec(
+        'amount',
+        'Amount',
+        numeric: true,
+        required: true,
+        icon: Icons.currency_rupee,
+      ),
+      FieldSpec('note', 'Note', icon: Icons.notes),
+    ],
+  );
+  if (r == null) return;
+  await FirebaseFirestore.instance.collection('expenses').add({
+    'category': r['category'],
+    'amount': num.tryParse(r['amount']!) ?? 0,
+    'note': r['note'],
+    'createdAt': FieldValue.serverTimestamp(),
+  });
 }

@@ -18,6 +18,10 @@ part 'pages/main_shell.dart';
 part 'pages/dashboard_page.dart';
 part 'pages/collection_page.dart';
 part 'pages/billing_page.dart';
+part 'pages/products_page.dart';
+part 'pages/accounts_page.dart';
+part 'pages/more_page.dart';
+part 'pages/daily_report_page.dart';
 part 'pages/expenses_page.dart';
 part 'pages/reports_page.dart';
 part 'pages/profile_page.dart';
@@ -66,7 +70,39 @@ class CarWashApp extends StatelessWidget {
 String money(num v) => '₹${v.toStringAsFixed(v % 1 == 0 ? 0 : 2)}';
 
 String _two(int n) => n.toString().padLeft(2, '0');
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+const _weekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
 String fmtDate(DateTime d) => '${_two(d.day)}/${_two(d.month)}/${d.year}';
+String fmtDatePretty(DateTime d) =>
+    '${d.day} ${_months[d.month - 1]} ${d.year}';
+String fmtDateWeekday(DateTime d) =>
+    '${_weekdays[d.weekday - 1]}, ${fmtDatePretty(d)}';
+String fmtTime(DateTime d) {
+  final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  final suffix = d.hour >= 12 ? 'PM' : 'AM';
+  return '${_two(h)}:${_two(d.minute)} $suffix';
+}
 String fmtDateTime(DateTime d) =>
     '${fmtDate(d)}  ${_two(d.hour)}:${_two(d.minute)}';
 
@@ -732,8 +768,8 @@ class _Dest {
   }
 }
 
-// Page order: 0 Dashboard, 1 Billing, 2 Products, 3 Accounts,
-// 4 Expenses, 5 Reports, 6 Profile
+// Page order: 0 Dashboard, 1 Billing, 2 Products, 3 Accounts, 4 More,
+// 5 Expenses (wide rail), 6 Reports (wide rail)
 const _dests = [
   _Dest(
     'Dashboard',
@@ -759,6 +795,7 @@ const _dests = [
     Icons.people,
     svgAsset: AppImages.accountsGroup,
   ),
+  _Dest('More', Icons.more_horiz, Icons.more_horiz),
   _Dest(
     'Expenses',
     Icons.payments_outlined,
@@ -766,40 +803,12 @@ const _dests = [
     svgAsset: AppImages.addExpense,
   ),
   _Dest('Reports', Icons.bar_chart_outlined, Icons.bar_chart),
-  _Dest('Profile', Icons.person_outline, Icons.person),
 ];
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
 
   void _go(int i) => setState(() => _index = i);
-
-  void _openMore() {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final i in [4, 5, 6])
-              ListTile(
-                leading: _dests[i].buildIcon(
-                  selected: false,
-                  color: AppColors.textPrimary,
-                ),
-                title: Text(_dests[i].label),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _go(i);
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -815,62 +824,16 @@ class _MainShellState extends State<MainShell> {
         onNavigate: _go,
       ),
       const BillingPage(),
-      const CollectionPage(
-        collection: 'products',
-        title: 'Products',
-        singular: 'Product',
-        icon: Icons.inventory_2_outlined,
-        fields: [
-          FieldSpec('name', 'Name', required: true, icon: Icons.label_outline),
-          FieldSpec(
-            'price',
-            'Price',
-            numeric: true,
-            required: true,
-            icon: Icons.currency_rupee,
-          ),
-        ],
-        trailingField: 'price',
-        subtitleFields: [],
-      ),
-      const CollectionPage(
-        collection: 'accounts',
-        title: 'Customer Accounts',
-        singular: 'Account',
-        icon: Icons.person_outline,
-        fields: [
-          FieldSpec('name', 'Name', required: true, icon: Icons.person_outline),
-          FieldSpec(
-            'phone',
-            'Phone',
-            keyboard: TextInputType.phone,
-            icon: Icons.phone_outlined,
-          ),
-          FieldSpec(
-            'email',
-            'Email',
-            keyboard: TextInputType.emailAddress,
-            icon: Icons.mail_outline,
-          ),
-          FieldSpec(
-            'balance',
-            'Opening balance',
-            numeric: true,
-            icon: Icons.account_balance_wallet_outlined,
-          ),
-        ],
-        trailingField: 'balance',
-        trailingLabel: 'Balance',
-        subtitleFields: ['phone', 'email'],
-      ),
-      const ExpensesPage(),
-      const ReportsPage(),
-      ProfilePage(
+      const ProductsPage(),
+      const AccountsPage(),
+      MorePage(
         user: widget.user,
         licenseExpiresAt: widget.licenseExpiresAt,
         planDays: widget.planDays,
         extensionDays: widget.extensionDays,
       ),
+      const ExpensesPage(),
+      const ReportsPage(),
     ];
 
     final body = ColoredBox(
@@ -998,11 +961,7 @@ class _MainShellState extends State<MainShell> {
             const SizedBox(width: 12),
             Text(
               _dests[_index].label,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
+              style: AppTheme.title(16),
             ),
           ],
         ),
@@ -1048,9 +1007,9 @@ class _MainShellState extends State<MainShell> {
         ),
         child: NavigationBar(
           selectedIndex: navIndex,
-          onDestinationSelected: (v) => v == 4 ? _openMore() : _go(v),
+          onDestinationSelected: _go,
           destinations: [
-            for (final i in [0, 1, 2, 3])
+            for (final i in [0, 1, 2, 3, 4])
               NavigationDestination(
                 icon: _dests[i].buildIcon(
                   selected: false,
@@ -1062,10 +1021,6 @@ class _MainShellState extends State<MainShell> {
                 ),
                 label: _dests[i].label,
               ),
-            const NavigationDestination(
-              icon: Icon(Icons.more_horiz, size: 22),
-              label: 'More',
-            ),
           ],
         ),
       ),
@@ -1100,7 +1055,13 @@ class _BillDialogState extends State<_BillDialog> {
   void initState() {
     super.initState();
     if (widget.accounts.isNotEmpty) _accountId = widget.accounts.first.id;
-    if (widget.products.isNotEmpty) _productId = widget.products.first.id;
+    if (widget.products.isNotEmpty) {
+      final preferred = widget.initialProductId;
+      _productId =
+          preferred != null && widget.products.any((d) => d.id == preferred)
+          ? preferred
+          : widget.products.first.id;
+    }
     for (final c in [_qty, _price]) {
       c.addListener(() => setState(() {}));
     }

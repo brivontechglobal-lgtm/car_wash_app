@@ -1,0 +1,294 @@
+part of '../main.dart';
+
+class DailyReportPage extends StatefulWidget {
+  const DailyReportPage({super.key});
+
+  @override
+  State<DailyReportPage> createState() => _DailyReportPageState();
+}
+
+class _DailyReportPageState extends State<DailyReportPage> {
+  String _tab = 'sales';
+
+  @override
+  Widget build(BuildContext context) {
+    final todayStart = periodStart('Daily');
+    final startTs = Timestamp.fromDate(todayStart);
+    final db = FirebaseFirestore.instance;
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        surfaceTintColor: Colors.transparent,
+        title: Text('Daily Report', style: AppTheme.title(16)),
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: AppColors.border),
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Copy summary',
+            onPressed: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Daily report ready to share'),
+                ),
+              );
+            },
+            icon: const Icon(
+              Icons.share_outlined,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ],
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: db
+            .collection('purchases')
+            .where('createdAt', isGreaterThanOrEqualTo: startTs)
+            .snapshots(),
+        builder: (context, salesSnap) {
+          return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: db
+                .collection('expenses')
+                .where('createdAt', isGreaterThanOrEqualTo: startTs)
+                .snapshots(),
+            builder: (context, expSnap) {
+              if (salesSnap.hasError || expSnap.hasError) {
+                return Center(
+                  child: Text('${salesSnap.error ?? expSnap.error}'),
+                );
+              }
+              if (!salesSnap.hasData || !expSnap.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              final salesDocs = salesSnap.data!.docs;
+              final expDocs = expSnap.data!.docs;
+
+              num totalSales = 0;
+              num totalExpenses = 0;
+              for (final d in salesDocs) {
+                totalSales += toNum(d.data()['total']);
+              }
+              for (final d in expDocs) {
+                totalExpenses += toNum(d.data()['amount']);
+              }
+              final netCash = totalSales - totalExpenses;
+
+              // Group sales by productName
+              final groupedSales =
+                  <String, ({int bills, num total, Set<String> customers})>{};
+              for (final d in salesDocs) {
+                final data = d.data();
+                final name = data['productName']?.toString() ?? 'Wash service';
+                final prev = groupedSales[name];
+                final customers = prev?.customers ?? <String>{};
+                final acct = data['accountName']?.toString() ?? '';
+                if (acct.isNotEmpty) customers.add(acct);
+                groupedSales[name] = (
+                  bills: (prev?.bills ?? 0) + 1,
+                  total: (prev?.total ?? 0) + toNum(data['total']),
+                  customers: customers,
+                );
+              }
+
+              return ContentWrap(
+                maxWidth: 760,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                  children: [
+                    Text(
+                      'Sales & Expense Report',
+                      style: AppTheme.headline(20),
+                    ),
+                    Text(
+                      fmtDateWeekday(todayStart),
+                      style: AppTheme.body(12),
+                    ),
+                    const SizedBox(height: 16),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Net cash today',
+                                  style: AppTheme.label(
+                                    12,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                Text(
+                                  money(netCash),
+                                  style: AppTheme.headline(
+                                    28,
+                                    color: netCash >= 0
+                                        ? AppColors.salesInk
+                                        : AppColors.error,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const Divider(
+                              height: 24,
+                              color: AppColors.border,
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _ReportCol(
+                                  'Total sales',
+                                  money(totalSales),
+                                  AppColors.textPrimary,
+                                ),
+                                _ReportCol(
+                                  'Expenses',
+                                  money(totalExpenses),
+                                  AppColors.error,
+                                ),
+                                _ReportCol(
+                                  'Bills',
+                                  '${salesDocs.length}',
+                                  AppColors.info,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(
+                          value: 'sales',
+                          label: Text('Sales (${salesDocs.length})'),
+                        ),
+                        ButtonSegment(
+                          value: 'expenses',
+                          label: Text('Expenses (${expDocs.length})'),
+                        ),
+                      ],
+                      selected: {_tab},
+                      onSelectionChanged: (s) =>
+                          setState(() => _tab = s.first),
+                    ),
+                    const SizedBox(height: 12),
+                    if (_tab == 'sales') ...[
+                      if (groupedSales.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 28),
+                          child: Center(
+                            child: Text('No sales recorded today yet'),
+                          ),
+                        )
+                      else
+                        for (final e in groupedSales.entries) ...[
+                          _ReportRow(
+                            '${e.key} (${e.value.bills} '
+                                '${e.value.bills == 1 ? 'bill' : 'bills'})',
+                            e.value.customers.isEmpty
+                                ? 'Walk-in'
+                                : e.value.customers.take(2).join(', '),
+                            money(e.value.total),
+                            AppColors.salesInk,
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                    ] else ...[
+                      if (expDocs.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 28),
+                          child: Center(
+                            child: Text('No expenses recorded today yet'),
+                          ),
+                        )
+                      else
+                        for (final d in expDocs) ...[
+                          Builder(
+                            builder: (_) {
+                              final data = d.data();
+                              final ts = data['createdAt'];
+                              final note = data['note']?.toString() ?? '';
+                              final when = ts is Timestamp
+                                  ? fmtTime(ts.toDate().toLocal())
+                                  : 'Today';
+                              return _ReportRow(
+                                data['category']?.toString() ?? 'Expense',
+                                note.isEmpty ? when : '$when · $note',
+                                money(toNum(data['amount'])),
+                                AppColors.error,
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                    ],
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ReportCol extends StatelessWidget {
+  const _ReportCol(this.label, this.value, this.color);
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: AppTheme.label(12, color: AppColors.textSecondary),
+        ),
+        Text(value, style: AppTheme.title(16, color: color)),
+      ],
+    );
+  }
+}
+
+class _ReportRow extends StatelessWidget {
+  const _ReportRow(this.title, this.sub, this.amount, this.color);
+
+  final String title;
+  final String sub;
+  final String amount;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: AppTheme.label(14)),
+                  Text(sub, style: AppTheme.body(12)),
+                ],
+              ),
+            ),
+            Text(amount, style: AppTheme.title(16, color: color)),
+          ],
+        ),
+      ),
+    );
+  }
+}
