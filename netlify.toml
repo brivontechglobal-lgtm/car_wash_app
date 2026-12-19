@@ -1,0 +1,11 @@
+# Flutter web app. Netlify has no Flutter preinstalled, so the build script
+# downloads the stable Flutter SDK and compiles the app into build/web.
+[build]
+  command = "bash scripts/netlify-build.sh"
+  publish = "build/web"
+
+# Single-page app: send every unknown path to the Flutter app.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
