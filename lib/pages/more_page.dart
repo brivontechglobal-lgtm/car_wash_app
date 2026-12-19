@@ -174,6 +174,20 @@ class MorePage extends StatelessWidget {
                 ),
                 const Divider(height: 1, color: AppColors.border),
                 ListTile(
+                  leading: const Icon(
+                    Icons.schedule,
+                    color: AppColors.primary,
+                  ),
+                  title: Text('Credits', style: AppTheme.label(14)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const CreditsPage(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.border),
+                ListTile(
                   leading: const AppSvgIcon(
                     AppImages.addExpense,
                     size: 20,

@@ -18,6 +18,7 @@ part 'pages/main_shell.dart';
 part 'pages/dashboard_page.dart';
 part 'pages/collection_page.dart';
 part 'pages/billing_page.dart';
+part 'pages/credits_page.dart';
 part 'pages/products_page.dart';
 part 'pages/accounts_page.dart';
 part 'pages/more_page.dart';
@@ -103,6 +104,7 @@ String fmtTime(DateTime d) {
   final suffix = d.hour >= 12 ? 'PM' : 'AM';
   return '${_two(h)}:${_two(d.minute)} $suffix';
 }
+
 String fmtDateTime(DateTime d) =>
     '${fmtDate(d)}  ${_two(d.hour)}:${_two(d.minute)}';
 
@@ -122,12 +124,7 @@ DateTime periodStart(String period) {
 }
 
 class AppSvgIcon extends StatelessWidget {
-  const AppSvgIcon(
-    this.assetPath, {
-    super.key,
-    this.size = 22,
-    this.color,
-  });
+  const AppSvgIcon(this.assetPath, {super.key, this.size = 22, this.color});
 
   final String assetPath;
   final double size;
@@ -135,11 +132,12 @@ class AppSvgIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tint = color ?? IconTheme.of(context).color;
+    final tint = kIsWeb ? null : color ?? IconTheme.of(context).color;
     return SvgPicture.asset(
       assetPath,
       width: size,
       height: size,
+      fit: BoxFit.contain,
       colorFilter: tint == null
           ? null
           : ColorFilter.mode(tint, BlendMode.srcIn),
@@ -749,12 +747,7 @@ class _LoginPageState extends State<LoginPage> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _Dest {
-  const _Dest(
-    this.label,
-    this.icon,
-    this.selectedIcon, {
-    this.svgAsset,
-  });
+  const _Dest(this.label, this.icon, this.selectedIcon, {this.svgAsset});
   final String label;
   final IconData icon;
   final IconData selectedIcon;
@@ -959,10 +952,7 @@ class _MainShellState extends State<MainShell> {
               ),
             ),
             const SizedBox(width: 12),
-            Text(
-              _dests[_index].label,
-              style: AppTheme.title(16),
-            ),
+            Text(_dests[_index].label, style: AppTheme.title(16)),
           ],
         ),
         bottom: const PreferredSize(

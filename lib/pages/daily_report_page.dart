@@ -54,182 +54,240 @@ class _DailyReportPageState extends State<DailyReportPage> {
                 .where('createdAt', isGreaterThanOrEqualTo: startTs)
                 .snapshots(),
             builder: (context, expSnap) {
-              if (salesSnap.hasError || expSnap.hasError) {
-                return Center(
-                  child: Text('${salesSnap.error ?? expSnap.error}'),
-                );
-              }
-              if (!salesSnap.hasData || !expSnap.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
+              return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: db.collection('credits').snapshots(),
+                builder: (context, creditSnap) {
+                  if (salesSnap.hasError ||
+                      expSnap.hasError ||
+                      creditSnap.hasError) {
+                    return Center(
+                      child: Text(
+                        '${salesSnap.error ?? expSnap.error ?? creditSnap.error}',
+                      ),
+                    );
+                  }
+                  if (!salesSnap.hasData ||
+                      !expSnap.hasData ||
+                      !creditSnap.hasData) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
 
-              final salesDocs = salesSnap.data!.docs;
-              final expDocs = expSnap.data!.docs;
+                  final salesDocs = salesSnap.data!.docs;
+                  final expDocs = expSnap.data!.docs;
+                  final pendingCredits =
+                      creditSnap.data!.docs
+                          .where(
+                            (d) =>
+                                (d.data()['status'] ?? 'pending') == 'pending',
+                          )
+                          .toList()
+                        ..sort((a, b) {
+                          final ta = a.data()['createdAt'];
+                          final tb = b.data()['createdAt'];
+                          final da = ta is Timestamp
+                              ? ta.toDate()
+                              : DateTime.fromMillisecondsSinceEpoch(0);
+                          final dbTime = tb is Timestamp
+                              ? tb.toDate()
+                              : DateTime.fromMillisecondsSinceEpoch(0);
+                          return dbTime.compareTo(da);
+                        });
 
-              num totalSales = 0;
-              num totalExpenses = 0;
-              for (final d in salesDocs) {
-                totalSales += toNum(d.data()['total']);
-              }
-              for (final d in expDocs) {
-                totalExpenses += toNum(d.data()['amount']);
-              }
-              final netCash = totalSales - totalExpenses;
+                  num totalSales = 0;
+                  num totalExpenses = 0;
+                  num totalPendingCredits = 0;
+                  for (final d in salesDocs) {
+                    totalSales += toNum(d.data()['total']);
+                  }
+                  for (final d in expDocs) {
+                    totalExpenses += toNum(d.data()['amount']);
+                  }
+                  for (final d in pendingCredits) {
+                    totalPendingCredits += toNum(d.data()['dueAmount']);
+                  }
+                  final netCash = totalSales - totalExpenses;
 
-              // Group sales by productName
-              final groupedSales =
-                  <String, ({int bills, num total, Set<String> customers})>{};
-              for (final d in salesDocs) {
-                final data = d.data();
-                final name = data['productName']?.toString() ?? 'Wash service';
-                final prev = groupedSales[name];
-                final customers = prev?.customers ?? <String>{};
-                final acct = data['accountName']?.toString() ?? '';
-                if (acct.isNotEmpty) customers.add(acct);
-                groupedSales[name] = (
-                  bills: (prev?.bills ?? 0) + 1,
-                  total: (prev?.total ?? 0) + toNum(data['total']),
-                  customers: customers,
-                );
-              }
+                  // Group sales by productName
+                  final groupedSales =
+                      <
+                        String,
+                        ({int bills, num total, Set<String> customers})
+                      >{};
+                  for (final d in salesDocs) {
+                    final data = d.data();
+                    final name =
+                        data['productName']?.toString() ?? 'Wash service';
+                    final prev = groupedSales[name];
+                    final customers = prev?.customers ?? <String>{};
+                    final acct = data['accountName']?.toString() ?? '';
+                    if (acct.isNotEmpty) customers.add(acct);
+                    groupedSales[name] = (
+                      bills: (prev?.bills ?? 0) + 1,
+                      total: (prev?.total ?? 0) + toNum(data['total']),
+                      customers: customers,
+                    );
+                  }
 
-              return ContentWrap(
-                maxWidth: 760,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                  children: [
-                    Text(
-                      'Sales & Expense Report',
-                      style: AppTheme.headline(20),
-                    ),
-                    Text(
-                      fmtDateWeekday(todayStart),
-                      style: AppTheme.body(12),
-                    ),
-                    const SizedBox(height: 16),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  return ContentWrap(
+                    maxWidth: 760,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                      children: [
+                        Text(
+                          'Sales & Expense Report',
+                          style: AppTheme.headline(20),
+                        ),
+                        Text(
+                          fmtDateWeekday(todayStart),
+                          style: AppTheme.body(12),
+                        ),
+                        const SizedBox(height: 16),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
                               children: [
-                                Text(
-                                  'Net cash today',
-                                  style: AppTheme.label(
-                                    12,
-                                    color: AppColors.textSecondary,
-                                  ),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Net cash today',
+                                      style: AppTheme.label(
+                                        12,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    Text(
+                                      money(netCash),
+                                      style: AppTheme.headline(
+                                        28,
+                                        color: netCash >= 0
+                                            ? AppColors.salesInk
+                                            : AppColors.error,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                Text(
-                                  money(netCash),
-                                  style: AppTheme.headline(
-                                    28,
-                                    color: netCash >= 0
-                                        ? AppColors.salesInk
-                                        : AppColors.error,
-                                  ),
+                                const Divider(
+                                  height: 24,
+                                  color: AppColors.border,
+                                ),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    _ReportCol(
+                                      'Total sales',
+                                      money(totalSales),
+                                      AppColors.textPrimary,
+                                    ),
+                                    _ReportCol(
+                                      'Expenses',
+                                      money(totalExpenses),
+                                      AppColors.error,
+                                    ),
+                                    _ReportCol(
+                                      'Credits due',
+                                      money(totalPendingCredits),
+                                      AppColors.primary,
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
-                            const Divider(
-                              height: 24,
-                              color: AppColors.border,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        SegmentedButton<String>(
+                          segments: [
+                            ButtonSegment(
+                              value: 'sales',
+                              label: Text('Sales (${salesDocs.length})'),
                             ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                _ReportCol(
-                                  'Total sales',
-                                  money(totalSales),
-                                  AppColors.textPrimary,
-                                ),
-                                _ReportCol(
-                                  'Expenses',
-                                  money(totalExpenses),
-                                  AppColors.error,
-                                ),
-                                _ReportCol(
-                                  'Bills',
-                                  '${salesDocs.length}',
-                                  AppColors.info,
-                                ),
-                              ],
+                            ButtonSegment(
+                              value: 'expenses',
+                              label: Text('Expenses (${expDocs.length})'),
+                            ),
+                            ButtonSegment(
+                              value: 'credits',
+                              label: Text(
+                                'Credits (${pendingCredits.length})',
+                              ),
                             ),
                           ],
+                          selected: {_tab},
+                          onSelectionChanged: (s) =>
+                              setState(() => _tab = s.first),
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    SegmentedButton<String>(
-                      segments: [
-                        ButtonSegment(
-                          value: 'sales',
-                          label: Text('Sales (${salesDocs.length})'),
-                        ),
-                        ButtonSegment(
-                          value: 'expenses',
-                          label: Text('Expenses (${expDocs.length})'),
-                        ),
-                      ],
-                      selected: {_tab},
-                      onSelectionChanged: (s) =>
-                          setState(() => _tab = s.first),
-                    ),
-                    const SizedBox(height: 12),
-                    if (_tab == 'sales') ...[
-                      if (groupedSales.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 28),
-                          child: Center(
-                            child: Text('No sales recorded today yet'),
-                          ),
-                        )
-                      else
-                        for (final e in groupedSales.entries) ...[
-                          _ReportRow(
-                            '${e.key} (${e.value.bills} '
+                        const SizedBox(height: 12),
+                        if (_tab == 'sales') ...[
+                          if (groupedSales.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text('No sales recorded today yet'),
+                              ),
+                            )
+                          else
+                            for (final e in groupedSales.entries) ...[
+                              _ReportRow(
+                                '${e.key} (${e.value.bills} '
                                 '${e.value.bills == 1 ? 'bill' : 'bills'})',
-                            e.value.customers.isEmpty
-                                ? 'Walk-in'
-                                : e.value.customers.take(2).join(', '),
-                            money(e.value.total),
-                            AppColors.salesInk,
-                          ),
-                          const SizedBox(height: 8),
+                                e.value.customers.isEmpty
+                                    ? 'Walk-in'
+                                    : e.value.customers.take(2).join(', '),
+                                money(e.value.total),
+                                AppColors.salesInk,
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                        ] else if (_tab == 'expenses') ...[
+                          if (expDocs.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text('No expenses recorded today yet'),
+                              ),
+                            )
+                          else
+                            for (final d in expDocs) ...[
+                              Builder(
+                                builder: (_) {
+                                  final data = d.data();
+                                  final ts = data['createdAt'];
+                                  final note = data['note']?.toString() ?? '';
+                                  final when = ts is Timestamp
+                                      ? fmtTime(ts.toDate().toLocal())
+                                      : 'Today';
+                                  return _ReportRow(
+                                    data['category']?.toString() ?? 'Expense',
+                                    note.isEmpty ? when : '$when · $note',
+                                    money(toNum(data['amount'])),
+                                    AppColors.error,
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                        ] else ...[
+                          if (pendingCredits.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text('No pending credits'),
+                              ),
+                            )
+                          else
+                            for (final doc in pendingCredits) ...[
+                              CreditCardTile(creditDoc: doc),
+                              const SizedBox(height: 8),
+                            ],
                         ],
-                    ] else ...[
-                      if (expDocs.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 28),
-                          child: Center(
-                            child: Text('No expenses recorded today yet'),
-                          ),
-                        )
-                      else
-                        for (final d in expDocs) ...[
-                          Builder(
-                            builder: (_) {
-                              final data = d.data();
-                              final ts = data['createdAt'];
-                              final note = data['note']?.toString() ?? '';
-                              final when = ts is Timestamp
-                                  ? fmtTime(ts.toDate().toLocal())
-                                  : 'Today';
-                              return _ReportRow(
-                                data['category']?.toString() ?? 'Expense',
-                                note.isEmpty ? when : '$when · $note',
-                                money(toNum(data['amount'])),
-                                AppColors.error,
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-                    ],
-                  ],
-                ),
+                      ],
+                    ),
+                  );
+                },
               );
             },
           );

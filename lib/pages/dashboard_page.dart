@@ -396,6 +396,76 @@ class DashboardPage extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+
+          // Pending Credits Link Card
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: db
+                .collection('credits')
+                .where('status', isEqualTo: 'pending')
+                .snapshots(),
+            builder: (context, creditSnap) {
+              final docs = creditSnap.data?.docs ?? const [];
+              num totalDue = 0;
+              for (final d in docs) {
+                totalDue += toNum(d.data()['dueAmount']);
+              }
+              return Card(
+                child: InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const CreditsPage()),
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: AppColors.primarySoft,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.schedule,
+                            color: AppColors.primary,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Pending credits',
+                                style: AppTheme.label(14),
+                              ),
+                              Text(
+                                docs.isEmpty
+                                    ? 'All bills settled'
+                                    : '${docs.length} unpaid · '
+                                          '${money(totalDue)} due',
+                                style: AppTheme.body(12),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right,
+                          color: AppColors.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );

@@ -36,6 +36,11 @@ service cloud.firestore {
       allow create, update, delete: if signedIn();
     }
 
+    match /credits/{documentId} {
+      allow read: if signedIn();
+      allow create, update, delete: if signedIn();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
