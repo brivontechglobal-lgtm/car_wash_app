@@ -25,6 +25,7 @@ if [ ! -x "$FLUTTER_DIR/bin/flutter" ]; then
 fi
 
 export PATH="$FLUTTER_DIR/bin:$PATH"
+git config --global --add safe.directory '*'
 
 # First run builds the Flutter tool itself.
 flutter config --no-analytics >/dev/null
