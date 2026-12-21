@@ -9,6 +9,7 @@ class ProductsPage extends StatefulWidget {
 
 class _ProductsPageState extends State<ProductsPage> {
   bool _showStock = false;
+  bool _addingFoamWash = false;
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +66,25 @@ class _ProductsPageState extends State<ProductsPage> {
                 ],
               ),
               const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: _addingFoamWash
+                      ? null
+                      : () => _addFoamWashProducts(context),
+                  icon: _addingFoamWash
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.local_car_wash_outlined),
+                  label: Text(
+                    _addingFoamWash ? 'Adding...' : 'Add Foam wash products',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
               SegmentedButton<bool>(
                 segments: [
                   ButtonSegment(
@@ -77,8 +97,7 @@ class _ProductsPageState extends State<ProductsPage> {
                   ),
                 ],
                 selected: {_showStock},
-                onSelectionChanged: (s) =>
-                    setState(() => _showStock = s.first),
+                onSelectionChanged: (s) => setState(() => _showStock = s.first),
               ),
               const SizedBox(height: 16),
               if (snapshot.hasError)
@@ -195,6 +214,93 @@ class _ProductsPageState extends State<ProductsPage> {
       if (!isStock) 'detail': result['detail'] ?? '',
       'createdAt': FieldValue.serverTimestamp(),
     });
+  }
+
+  Future<void> _addFoamWashProducts(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Add Foam wash products'),
+        content: const Text(
+          'Add the Foam wash Hatchback, SUV, 7seater and Urbania '
+          'services. Existing products with the same names will not be added '
+          'again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _addingFoamWash = true);
+    try {
+      final db = FirebaseFirestore.instance;
+      final existing = await db.collection('products').get();
+      final existingNames = existing.docs
+          .map((doc) => doc.data()['name']?.toString().trim())
+          .whereType<String>()
+          .map((name) => name.toLowerCase())
+          .toSet();
+
+      const foamWashProducts = <({String name, num price})>[
+        (name: 'Foam wash - Hatchback - 300', price: 300),
+        (name: 'Foam wash - Hatchback - 400', price: 400),
+        (name: 'Foam wash - Hatchback - 500', price: 500),
+        (name: 'Foam wash - SUV - 350', price: 350),
+        (name: 'Foam wash - SUV - 450', price: 450),
+        (name: 'Foam wash - SUV - 550', price: 550),
+        (name: 'Foam wash - 7seater - 400', price: 400),
+        (name: 'Foam wash - 7seater - 500', price: 500),
+        (name: 'Foam wash - 7seater - 600', price: 600),
+        (name: 'Foam wash - Urbania - 800', price: 800),
+      ];
+
+      final missing = foamWashProducts
+          .where(
+            (product) => !existingNames.contains(product.name.toLowerCase()),
+          )
+          .toList();
+      if (missing.isNotEmpty) {
+        final batch = db.batch();
+        final products = db.collection('products');
+        for (final product in missing) {
+          batch.set(products.doc(), {
+            'name': product.name,
+            'price': product.price,
+            'kind': 'service',
+            'detail': 'Foam wash',
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(
+          content: Text(
+            missing.isEmpty
+                ? 'Foam wash products already exist'
+                : 'Added ${missing.length} Foam wash products',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(content: Text('Could not add Foam wash products: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _addingFoamWash = false);
+    }
   }
 }
 
