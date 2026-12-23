@@ -56,7 +56,21 @@ class _LicenseGateState extends State<LicenseGate> {
   bool _registering = false;
   bool _takingOver = false;
   bool _wasActive = false;
+  bool _syncedProfile = false;
   String? _registerError;
+
+  Map<String, dynamic> _profileFields(Map<String, dynamic>? existing) {
+    final existingName = existing?['name']?.toString().trim() ?? '';
+    final displayName = widget.user.displayName?.trim() ?? '';
+    final email = widget.user.email ?? '';
+    final fallbackName = email.contains('@') ? email.split('@').first : email;
+    return {
+      'uid': widget.user.uid,
+      'email': email,
+      if (existingName.isEmpty)
+        'name': displayName.isNotEmpty ? displayName : fallbackName,
+    };
+  }
 
   @override
   void initState() {
@@ -66,7 +80,10 @@ class _LicenseGateState extends State<LicenseGate> {
     });
   }
 
-  Future<void> _registerDevice(String deviceId) async {
+  Future<void> _registerDevice(
+    String deviceId,
+    Map<String, dynamic> existing,
+  ) async {
     if (_registering) return;
     _registering = true;
     try {
@@ -76,8 +93,14 @@ class _LicenseGateState extends State<LicenseGate> {
           .update({
             'activeDevices': FieldValue.arrayUnion([deviceId]),
             'lastActiveAt': FieldValue.serverTimestamp(),
+            ..._profileFields(existing),
           });
-      if (mounted) setState(() => _registerError = null);
+      if (mounted) {
+        setState(() {
+          _registerError = null;
+          _syncedProfile = true;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _registerError = e.toString());
     } finally {
@@ -85,7 +108,10 @@ class _LicenseGateState extends State<LicenseGate> {
     }
   }
 
-  Future<void> _takeOverSession(String deviceId) async {
+  Future<void> _takeOverSession(
+    String deviceId,
+    Map<String, dynamic> existing,
+  ) async {
     if (_takingOver) return;
     setState(() {
       _takingOver = true;
@@ -98,11 +124,30 @@ class _LicenseGateState extends State<LicenseGate> {
           .update({
             'activeDevices': [deviceId],
             'lastActiveAt': FieldValue.serverTimestamp(),
+            ..._profileFields(existing),
           });
+      _syncedProfile = true;
     } catch (e) {
       if (mounted) setState(() => _registerError = e.toString());
     } finally {
       if (mounted) setState(() => _takingOver = false);
+    }
+  }
+
+  Future<void> _ensureProfileFields(Map<String, dynamic> existing) async {
+    if (_syncedProfile) return;
+    _syncedProfile = true;
+    final hasUid = (existing['uid']?.toString().isNotEmpty ?? false);
+    final hasName = (existing['name']?.toString().isNotEmpty ?? false);
+    final hasEmail = (existing['email']?.toString().isNotEmpty ?? false);
+    if (hasUid && hasName && hasEmail) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.user.uid)
+          .update(_profileFields(existing));
+    } catch (_) {
+      // Non-blocking metadata sync.
     }
   }
 
@@ -165,7 +210,7 @@ class _LicenseGateState extends State<LicenseGate> {
                   ? 'Sign out from other device'
                   : null,
               onPrimaryAction: maxDevices > 0
-                  ? () => _takeOverSession(deviceId)
+                  ? () => _takeOverSession(deviceId, data)
                   : null,
               busy: _takingOver,
             );
@@ -178,7 +223,7 @@ class _LicenseGateState extends State<LicenseGate> {
             );
           }
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            _registerDevice(deviceId);
+            _registerDevice(deviceId, data);
           });
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
@@ -186,6 +231,11 @@ class _LicenseGateState extends State<LicenseGate> {
         }
 
         _wasActive = true;
+        if (!_syncedProfile) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _ensureProfileFields(data);
+          });
+        }
 
         final planDays = data['licensePlanDays'] is int
             ? data['licensePlanDays'] as int
