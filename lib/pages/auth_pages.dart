@@ -69,6 +69,7 @@ class _LicenseGateState extends State<LicenseGate> {
       'email': email,
       if (existingName.isEmpty)
         'name': displayName.isNotEmpty ? displayName : fallbackName,
+      if (!(existing?.containsKey('maxDevices') ?? false)) 'maxDevices': 1,
     };
   }
 
@@ -140,7 +141,8 @@ class _LicenseGateState extends State<LicenseGate> {
     final hasUid = (existing['uid']?.toString().isNotEmpty ?? false);
     final hasName = (existing['name']?.toString().isNotEmpty ?? false);
     final hasEmail = (existing['email']?.toString().isNotEmpty ?? false);
-    if (hasUid && hasName && hasEmail) return;
+    final hasMaxDevices = existing.containsKey('maxDevices');
+    if (hasUid && hasName && hasEmail && hasMaxDevices) return;
     try {
       await FirebaseFirestore.instance
           .collection('users')

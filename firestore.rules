@@ -15,8 +15,12 @@ service cloud.firestore {
       allow update: if isAdmin() || (
         signedIn()
         && request.auth.uid == uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeDevices', 'lastActiveAt', 'uid', 'email', 'name'])
-        && request.resource.data.activeDevices.size() <= resource.data.get('maxDevices', 1)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeDevices', 'lastActiveAt', 'uid', 'email', 'name', 'maxDevices'])
+        && (
+          !('maxDevices' in request.resource.data.diff(resource.data).affectedKeys())
+          || (!('maxDevices' in resource.data) && request.resource.data.maxDevices == 1)
+        )
+        && request.resource.data.activeDevices.size() <= request.resource.data.get('maxDevices', 1)
       );
     }
 
