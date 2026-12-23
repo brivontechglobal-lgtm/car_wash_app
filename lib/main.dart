@@ -47,7 +47,7 @@ class CarWashApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'CarWash',
+      title: "Brivon's Car Wash",
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       home: StreamBuilder<User?>(
