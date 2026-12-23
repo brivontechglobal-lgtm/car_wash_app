@@ -93,9 +93,14 @@ class _DailyReportPageState extends State<DailyReportPage> {
                           return dbTime.compareTo(da);
                         });
 
+                  final waivedCredits = creditSnap.data!.docs
+                      .where((d) => d.data()['status'] == 'waived')
+                      .toList();
+
                   num totalSales = 0;
                   num totalExpenses = 0;
                   num totalPendingCredits = 0;
+                  num totalWaived = 0;
                   for (final d in salesDocs) {
                     totalSales += toNum(d.data()['total']);
                   }
@@ -104,6 +109,9 @@ class _DailyReportPageState extends State<DailyReportPage> {
                   }
                   for (final d in pendingCredits) {
                     totalPendingCredits += toNum(d.data()['dueAmount']);
+                  }
+                  for (final d in waivedCredits) {
+                    totalWaived += toNum(d.data()['waivedAmount']);
                   }
                   final netCash = totalSales - totalExpenses;
 
@@ -192,6 +200,11 @@ class _DailyReportPageState extends State<DailyReportPage> {
                                       money(totalPendingCredits),
                                       AppColors.primary,
                                     ),
+                                    _ReportCol(
+                                      'Waived',
+                                      money(totalWaived),
+                                      AppColors.textSecondary,
+                                    ),
                                   ],
                                 ),
                               ],
@@ -199,26 +212,40 @@ class _DailyReportPageState extends State<DailyReportPage> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        SegmentedButton<String>(
-                          segments: [
-                            ButtonSegment(
-                              value: 'sales',
-                              label: Text('Sales (${salesDocs.length})'),
-                            ),
-                            ButtonSegment(
-                              value: 'expenses',
-                              label: Text('Expenses (${expDocs.length})'),
-                            ),
-                            ButtonSegment(
-                              value: 'credits',
-                              label: Text(
-                                'Credits (${pendingCredits.length})',
-                              ),
-                            ),
-                          ],
-                          selected: {_tab},
-                          onSelectionChanged: (s) =>
-                              setState(() => _tab = s.first),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final t in [
+                                ('sales', 'Sales (${salesDocs.length})'),
+                                ('expenses', 'Expenses (${expDocs.length})'),
+                                ('credits', 'Credits (${pendingCredits.length})'),
+                                ('waived', 'Waived (${waivedCredits.length})'),
+                              ]) ...[
+                                ChoiceChip(
+                                  label: Text(t.$2),
+                                  selected: _tab == t.$1,
+                                  onSelected: (_) =>
+                                      setState(() => _tab = t.$1),
+                                  selectedColor: AppColors.primarySoft,
+                                  backgroundColor: AppColors.surface,
+                                  side: BorderSide(
+                                    color: _tab == t.$1
+                                        ? AppColors.primary
+                                        : AppColors.border,
+                                  ),
+                                  labelStyle: AppTheme.label(
+                                    12.5,
+                                    color: _tab == t.$1
+                                        ? AppColors.primary
+                                        : AppColors.textPrimary,
+                                  ),
+                                  showCheckmark: false,
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 12),
                         if (_tab == 'sales') ...[
@@ -270,7 +297,7 @@ class _DailyReportPageState extends State<DailyReportPage> {
                               ),
                               const SizedBox(height: 8),
                             ],
-                        ] else ...[
+                        ] else if (_tab == 'credits') ...[
                           if (pendingCredits.isEmpty)
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 28),
@@ -280,6 +307,19 @@ class _DailyReportPageState extends State<DailyReportPage> {
                             )
                           else
                             for (final doc in pendingCredits) ...[
+                              CreditCardTile(creditDoc: doc),
+                              const SizedBox(height: 8),
+                            ],
+                        ] else ...[
+                          if (waivedCredits.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text('No waived credits'),
+                              ),
+                            )
+                          else
+                            for (final doc in waivedCredits) ...[
                               CreditCardTile(creditDoc: doc),
                               const SizedBox(height: 8),
                             ],

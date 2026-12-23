@@ -22,6 +22,18 @@ class _BillResult {
   final num quantity;
 }
 
+class _VehicleProfile {
+  const _VehicleProfile({
+    required this.type,
+    this.name = '',
+    this.mobile = '',
+  });
+
+  final String type;
+  final String name;
+  final String mobile;
+}
+
 class BillingPage extends StatefulWidget {
   const BillingPage({super.key});
 
@@ -30,19 +42,31 @@ class BillingPage extends StatefulWidget {
 }
 
 class _BillingPageState extends State<BillingPage> {
+  static const _vehicleTypes = [
+    'SUV / MUV',
+    'Sedan',
+    'Hatchback',
+    'Two-wheeler',
+  ];
+
   String? _selectedProductId;
-  String _paymentMode = 'Cash'; // 'Cash' | 'Online' | 'Credit'
+  String _vehicleType = 'SUV / MUV';
+  String _paymentMode = 'Cash'; // 'Cash' | 'Online' | 'Credit' | 'Split'
   String _paidVia = 'Cash'; // 'Cash' | 'Online'
   bool _saving = false;
+  bool _vehicleError = false;
+  bool _autoFilled = false;
 
   final _vehicleCtrl = TextEditingController();
-  final _customerCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _mobileCtrl = TextEditingController();
   final _paidNowCtrl = TextEditingController(text: '0');
 
   @override
   void dispose() {
     _vehicleCtrl.dispose();
-    _customerCtrl.dispose();
+    _nameCtrl.dispose();
+    _mobileCtrl.dispose();
     _paidNowCtrl.dispose();
     super.dispose();
   }
@@ -54,28 +78,116 @@ class _BillingPageState extends State<BillingPage> {
     return parsed;
   }
 
+  Map<String, _VehicleProfile> _buildDirectory(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> bills,
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> credits,
+  ) {
+    final map = <String, _VehicleProfile>{};
+    void ingest(Map<String, dynamic> d) {
+      final raw = (d['vehicle'] ?? d['accountName'] ?? '').toString().trim();
+      if (raw.isEmpty || raw == 'Walk-in') return;
+      final key = raw.toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (map.containsKey(key)) return;
+      final vType = d['vehicleType']?.toString() ?? 'SUV / MUV';
+      final name = d['customer']?.toString() ?? '';
+      final mobile = d['mobile']?.toString() ?? '';
+      map[key] = _VehicleProfile(
+        type: _vehicleTypes.contains(vType) ? vType : 'SUV / MUV',
+        name: name == 'Walk-in' || name == 'Walk-in Credit' ? '' : name,
+        mobile: mobile,
+      );
+    }
+
+    for (final b in bills) {
+      ingest(b.data());
+    }
+    for (final c in credits) {
+      ingest(c.data());
+    }
+    return map;
+  }
+
+  void _lookupVehicle(
+    String raw,
+    Map<String, _VehicleProfile> directory,
+  ) {
+    final key = raw.trim().toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
+    final compact = key.replaceAll(' ', '');
+    _VehicleProfile? match = directory[key];
+    if (match == null && compact.isNotEmpty) {
+      for (final entry in directory.entries) {
+        if (entry.key.replaceAll(' ', '') == compact) {
+          match = entry.value;
+          break;
+        }
+      }
+    }
+    setState(() {
+      if (raw.trim().isNotEmpty) _vehicleError = false;
+      if (match != null) {
+        _vehicleType = match.type;
+        _nameCtrl.text = match.name;
+        _mobileCtrl.text = match.mobile;
+        _autoFilled = true;
+      } else {
+        _autoFilled = false;
+      }
+    });
+  }
+
   Future<void> _submitInlineBill({
     required QueryDocumentSnapshot<Map<String, dynamic>> activeDoc,
     required String billNo,
   }) async {
     if (_saving) return;
-    setState(() => _saving = true);
+    final rawVehicle = _vehicleCtrl.text.trim();
+    if (rawVehicle.isEmpty) {
+      setState(() => _vehicleError = true);
+      return;
+    }
+
+    setState(() {
+      _vehicleError = false;
+      _saving = true;
+    });
 
     try {
       final db = FirebaseFirestore.instance;
       final data = activeDoc.data();
       final pkgName = data['name']?.toString() ?? 'Service';
       final pkgPrice = toNum(data['price']);
-      final vehicle = _vehicleCtrl.text.trim().isEmpty
+      final vehicle = rawVehicle.toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
+      final customer = _nameCtrl.text.trim().isEmpty
           ? 'Walk-in'
-          : _vehicleCtrl.text.trim();
-      final customer = _customerCtrl.text.trim().isEmpty
-          ? 'Walk-in Credit'
-          : _customerCtrl.text.trim();
+          : _nameCtrl.text.trim();
+      final mobile = _mobileCtrl.text.trim();
 
       final batch = db.batch();
 
       if (_paymentMode == 'Credit') {
+        batch.set(db.collection('credits').doc(), {
+          'billNo': billNo,
+          'customer': customer,
+          'mobile': mobile,
+          'vehicle': vehicle,
+          'vehicleType': _vehicleType,
+          'productId': activeDoc.id,
+          'productName': pkgName,
+          'unitPrice': pkgPrice,
+          'paidAmount': 0,
+          'dueAmount': pkgPrice,
+          'status': 'pending',
+          'payments': <Map<String, dynamic>>[],
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+
+        await batch.commit();
+        if (!mounted) return;
+        _clearForm();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Saved $billNo (${money(pkgPrice)} credit)')),
+        );
+      } else if (_paymentMode == 'Split') {
         final paidNow = _clampedPaidNow(pkgPrice);
         final dueAmount = pkgPrice - paidNow;
 
@@ -84,7 +196,9 @@ class _BillingPageState extends State<BillingPage> {
             'billNo': billNo,
             'accountName': vehicle,
             'vehicle': vehicle,
+            'vehicleType': _vehicleType,
             'customer': customer,
+            'mobile': mobile,
             'productId': activeDoc.id,
             'productName': pkgName,
             'quantity': 1,
@@ -99,7 +213,9 @@ class _BillingPageState extends State<BillingPage> {
           batch.set(db.collection('credits').doc(), {
             'billNo': billNo,
             'customer': customer,
+            'mobile': mobile,
             'vehicle': vehicle,
+            'vehicleType': _vehicleType,
             'productId': activeDoc.id,
             'productName': pkgName,
             'unitPrice': pkgPrice,
@@ -122,14 +238,13 @@ class _BillingPageState extends State<BillingPage> {
 
         await batch.commit();
         if (!mounted) return;
-        _vehicleCtrl.clear();
-        _customerCtrl.clear();
-        _paidNowCtrl.text = '0';
+        _clearForm();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               dueAmount > 0
-                  ? 'Saved $billNo (${money(dueAmount)} credit due)'
+                  ? 'Saved $billNo (${money(paidNow)} $_paidVia · '
+                        '${money(dueAmount)} credit)'
                   : 'Generated $billNo (${money(paidNow)})',
             ),
           ),
@@ -139,6 +254,9 @@ class _BillingPageState extends State<BillingPage> {
           'billNo': billNo,
           'accountName': vehicle,
           'vehicle': vehicle,
+          'vehicleType': _vehicleType,
+          'customer': customer,
+          'mobile': mobile,
           'productId': activeDoc.id,
           'productName': pkgName,
           'quantity': 1,
@@ -150,11 +268,9 @@ class _BillingPageState extends State<BillingPage> {
 
         await batch.commit();
         if (!mounted) return;
-        _vehicleCtrl.clear();
+        _clearForm();
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Generated $billNo (${money(pkgPrice)})'),
-          ),
+          SnackBar(content: Text('Generated $billNo (${money(pkgPrice)})')),
         );
       }
     } catch (e) {
@@ -165,6 +281,13 @@ class _BillingPageState extends State<BillingPage> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  void _clearForm() {
+    _vehicleCtrl.clear();
+    _nameCtrl.clear();
+    _mobileCtrl.clear();
+    _autoFilled = false;
   }
 
   @override
@@ -187,10 +310,7 @@ class _BillingPageState extends State<BillingPage> {
                 .snapshots(),
             builder: (context, billSnap) {
               return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                stream: db
-                    .collection('credits')
-                    .where('status', isEqualTo: 'pending')
-                    .snapshots(),
+                stream: db.collection('credits').snapshots(),
                 builder: (context, creditSnap) {
                   final allProducts = prodSnap.data?.docs ?? const [];
                   final services = allProducts
@@ -214,6 +334,9 @@ class _BillingPageState extends State<BillingPage> {
                   final creditBalance = activePrice - paidNow;
 
                   final allBills = billSnap.data?.docs ?? const [];
+                  final allCredits = creditSnap.data?.docs ?? const [];
+                  final directory = _buildDirectory(allBills, allCredits);
+
                   int todayCount = 0;
                   num todayTotal = 0;
                   for (final d in allBills) {
@@ -226,19 +349,23 @@ class _BillingPageState extends State<BillingPage> {
                   }
 
                   final credits =
-                      List<QueryDocumentSnapshot<Map<String, dynamic>>>.of(
-                        creditSnap.data?.docs ?? const [],
-                      )..sort((a, b) {
-                        final ta = a.data()['createdAt'];
-                        final tb = b.data()['createdAt'];
-                        final da = ta is Timestamp
-                            ? ta.toDate()
-                            : DateTime.fromMillisecondsSinceEpoch(0);
-                        final dbTime = tb is Timestamp
-                            ? tb.toDate()
-                            : DateTime.fromMillisecondsSinceEpoch(0);
-                        return dbTime.compareTo(da);
-                      });
+                      allCredits
+                          .where(
+                            (d) =>
+                                (d.data()['status'] ?? 'pending') == 'pending',
+                          )
+                          .toList()
+                        ..sort((a, b) {
+                          final ta = a.data()['createdAt'];
+                          final tb = b.data()['createdAt'];
+                          final da = ta is Timestamp
+                              ? ta.toDate()
+                              : DateTime.fromMillisecondsSinceEpoch(0);
+                          final dbTime = tb is Timestamp
+                              ? tb.toDate()
+                              : DateTime.fromMillisecondsSinceEpoch(0);
+                          return dbTime.compareTo(da);
+                        });
 
                   num totalPendingCredits = 0;
                   for (final c in credits) {
@@ -246,7 +373,7 @@ class _BillingPageState extends State<BillingPage> {
                   }
 
                   final nextBillNo =
-                      '#BILL-${(allBills.length + credits.length + 1).toString().padLeft(3, '0')}';
+                      '#BILL-${(allBills.length + allCredits.length + 1).toString().padLeft(3, '0')}';
 
                   return ListView(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -278,16 +405,99 @@ class _BillingPageState extends State<BillingPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              TextField(
-                                controller: _vehicleCtrl,
-                                textCapitalization:
-                                    TextCapitalization.characters,
-                                decoration: const InputDecoration(
-                                  labelText: 'Vehicle number',
-                                  hintText: 'KL 07 CW 4821',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _vehicleCtrl,
+                                      textCapitalization:
+                                          TextCapitalization.characters,
+                                      inputFormatters: [
+                                        UpperCaseTextFormatter(),
+                                      ],
+                                      onChanged: (v) =>
+                                          _lookupVehicle(v, directory),
+                                      decoration: InputDecoration(
+                                        labelText: 'Vehicle number *',
+                                        hintText: 'KL 07 CW 4821',
+                                        errorText:
+                                            _vehicleError ? 'Required' : null,
+                                        border: const OutlineInputBorder(),
+                                        isDense: true,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: DropdownButtonFormField<String>(
+                                      initialValue: _vehicleType,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Vehicle type',
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                      ),
+                                      items: [
+                                        for (final t in _vehicleTypes)
+                                          DropdownMenuItem(
+                                            value: t,
+                                            child: Text(t),
+                                          ),
+                                      ],
+                                      onChanged: (v) => setState(
+                                        () => _vehicleType = v ?? 'SUV / MUV',
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (_autoFilled) ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.salesBg,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Customer details auto-filled from '
+                                    'previous visit',
+                                    style: AppTheme.label(
+                                      12,
+                                      color: AppColors.salesBadgeInk,
+                                    ),
+                                  ),
                                 ),
+                              ],
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _nameCtrl,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Customer name (optional)',
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _mobileCtrl,
+                                      keyboardType: TextInputType.phone,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Mobile (optional)',
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                               const SizedBox(height: 12),
                               Text(
@@ -341,9 +551,21 @@ class _BillingPageState extends State<BillingPage> {
                                     final data = doc.data();
                                     final selected = doc.id == activeId;
                                     return InkWell(
-                                      onTap: () => setState(
-                                        () => _selectedProductId = doc.id,
-                                      ),
+                                      onTap: () => setState(() {
+                                        _selectedProductId = doc.id;
+                                        final newPrice = toNum(data['price']);
+                                        final cur =
+                                            num.tryParse(
+                                              _paidNowCtrl.text.trim(),
+                                            ) ??
+                                            0;
+                                        if (cur > newPrice) {
+                                          _paidNowCtrl.text = newPrice
+                                              .toStringAsFixed(
+                                                newPrice % 1 == 0 ? 0 : 2,
+                                              );
+                                        }
+                                      }),
                                       borderRadius: BorderRadius.circular(8),
                                       child: Container(
                                         padding: const EdgeInsets.all(12),
@@ -402,6 +624,7 @@ class _BillingPageState extends State<BillingPage> {
                                     'Cash',
                                     'Online',
                                     'Credit',
+                                    'Split',
                                   ]) ...[
                                     Expanded(
                                       child: InkWell(
@@ -429,7 +652,7 @@ class _BillingPageState extends State<BillingPage> {
                                           child: Text(
                                             mode,
                                             style: AppTheme.label(
-                                              13,
+                                              12,
                                               color: _paymentMode == mode
                                                   ? AppColors.primary
                                                   : AppColors.textPrimary,
@@ -438,12 +661,12 @@ class _BillingPageState extends State<BillingPage> {
                                         ),
                                       ),
                                     ),
-                                    if (mode != 'Credit')
-                                      const SizedBox(width: 8),
+                                    if (mode != 'Split')
+                                      const SizedBox(width: 6),
                                   ],
                                 ],
                               ),
-                              if (_paymentMode == 'Credit') ...[
+                              if (_paymentMode == 'Split') ...[
                                 const SizedBox(height: 12),
                                 Container(
                                   padding: const EdgeInsets.all(12),
@@ -456,15 +679,6 @@ class _BillingPageState extends State<BillingPage> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      TextField(
-                                        controller: _customerCtrl,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Customer name / phone',
-                                          border: OutlineInputBorder(),
-                                          isDense: true,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
                                       Row(
                                         children: [
                                           Expanded(
@@ -474,6 +688,9 @@ class _BillingPageState extends State<BillingPage> {
                                                   const TextInputType.numberWithOptions(
                                                     decimal: true,
                                                   ),
+                                              inputFormatters: [
+                                                MaxAmountFormatter(activePrice),
+                                              ],
                                               onChanged: (_) =>
                                                   setState(() {}),
                                               decoration: const InputDecoration(
@@ -511,7 +728,7 @@ class _BillingPageState extends State<BillingPage> {
                                       ),
                                       const SizedBox(height: 8),
                                       Text(
-                                        'Adds ${money(paidNow)} to sales · '
+                                        '$_paidVia ${money(paidNow)} to sales · '
                                         '${money(creditBalance)} to credits',
                                         style: AppTheme.body(12),
                                       ),
@@ -579,10 +796,12 @@ class _BillingPageState extends State<BillingPage> {
                                             size: 18,
                                           ),
                                     label: Text(
-                                      _paymentMode == 'Credit' &&
-                                              creditBalance > 0
+                                      _paymentMode == 'Credit'
                                           ? 'Save credit'
-                                          : 'Generate bill',
+                                          : (_paymentMode == 'Split' &&
+                                                    creditBalance > 0
+                                                ? 'Save split bill'
+                                                : 'Generate bill'),
                                       style: AppTheme.label(
                                         14,
                                         color: AppColors.onPrimary,

@@ -5,7 +5,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'constants/app_colors.dart';
 import 'constants/app_images.dart';
@@ -120,6 +122,35 @@ DateTime periodStart(String period) {
       return today.subtract(Duration(days: now.weekday - 1));
     default:
       return today;
+  }
+}
+
+class UpperCaseTextFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    return newValue.copyWith(text: newValue.text.toUpperCase());
+  }
+}
+
+class MaxAmountFormatter extends TextInputFormatter {
+  const MaxAmountFormatter(this.maxAmount);
+
+  final num maxAmount;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final text = newValue.text.trim();
+    if (text.isEmpty) return newValue;
+    final parsed = num.tryParse(text);
+    if (parsed == null) return oldValue;
+    if (parsed > maxAmount) return oldValue;
+    return newValue;
   }
 }
 
@@ -885,7 +916,7 @@ class _MainShellState extends State<MainShell> {
                     child: Tooltip(
                       message: 'Sign out',
                       child: InkWell(
-                        onTap: () => FirebaseAuth.instance.signOut(),
+                        onTap: () => DeviceSession.signOut(),
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
                           width: 38,

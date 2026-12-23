@@ -241,7 +241,7 @@ class MorePage extends StatelessWidget {
           ),
           const SizedBox(height: 20),
           OutlinedButton.icon(
-            onPressed: () => FirebaseAuth.instance.signOut(),
+            onPressed: () => DeviceSession.signOut(),
             icon: const AppSvgIcon(
               AppImages.logout,
               size: 18,

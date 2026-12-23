@@ -9,6 +9,52 @@ class AccountsPage extends StatefulWidget {
 
 class _AccountsPageState extends State<AccountsPage> {
   String _filter = 'all';
+  String? _entryDrawerKind; // 'expense' | 'purchase'
+  String _entryPaidVia = 'Cash';
+  bool _savingEntry = false;
+
+  final _entryTitleCtrl = TextEditingController();
+  final _entryAmtCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _entryTitleCtrl.dispose();
+    _entryAmtCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveLedgerEntry() async {
+    final title = _entryTitleCtrl.text.trim();
+    final amount = num.tryParse(_entryAmtCtrl.text.trim()) ?? 0;
+    final kind = _entryDrawerKind;
+    if (kind == null || title.isEmpty || amount <= 0 || _savingEntry) return;
+
+    setState(() => _savingEntry = true);
+    try {
+      await FirebaseFirestore.instance.collection('expenses').add({
+        'category': title,
+        'amount': amount,
+        'kind': kind,
+        'paidVia': _entryPaidVia,
+        'note':
+            '${kind == 'purchase' ? 'Purchase' : 'Expense'} · $_entryPaidVia',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      if (!mounted) return;
+      _entryTitleCtrl.clear();
+      _entryAmtCtrl.clear();
+      setState(() {
+        _entryDrawerKind = null;
+        _savingEntry = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _savingEntry = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not save entry: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -41,15 +87,18 @@ class _AccountsPageState extends State<AccountsPage> {
                     builder: (context, acctSnap) {
                       num totalSales = 0;
                       num totalExpenses = 0;
+                      num totalPurchases = 0;
                       num pendingCreditsTotal = 0;
                       final ledger =
-                          <({
-                            String kind,
-                            String title,
-                            String meta,
-                            String amount,
-                            DateTime at,
-                          })>[];
+                          <
+                            ({
+                              String kind,
+                              String title,
+                              String meta,
+                              String amount,
+                              DateTime at,
+                            })
+                          >[];
 
                       for (final d in salesSnap.data?.docs ?? const []) {
                         final data = d.data();
@@ -76,18 +125,28 @@ class _AccountsPageState extends State<AccountsPage> {
                       for (final d in expSnap.data?.docs ?? const []) {
                         final data = d.data();
                         final amount = toNum(data['amount']);
-                        totalExpenses += amount;
+                        final kind = data['kind'] == 'purchase'
+                            ? 'purchase'
+                            : 'expense';
+                        if (kind == 'purchase') {
+                          totalPurchases += amount;
+                        } else {
+                          totalExpenses += amount;
+                        }
                         final ts = data['createdAt'];
                         final at = ts is Timestamp
                             ? ts.toDate()
                             : DateTime.now();
                         final note = data['note']?.toString() ?? '';
+                        final label = kind == 'purchase'
+                            ? 'Purchase'
+                            : 'Expense';
                         ledger.add((
-                          kind: 'expense',
-                          title: data['category']?.toString() ?? 'Expense',
+                          kind: kind,
+                          title: data['category']?.toString() ?? label,
                           meta: note.isEmpty
-                              ? 'Expense · ${fmtTime(at.toLocal())}'
-                              : 'Expense · ${fmtTime(at.toLocal())} · $note',
+                              ? '$label · ${fmtTime(at.toLocal())}'
+                              : '$label · ${fmtTime(at.toLocal())} · $note',
                           amount: '-${money(amount)}',
                           at: at,
                         ));
@@ -97,7 +156,6 @@ class _AccountsPageState extends State<AccountsPage> {
                       final visible = _filter == 'all'
                           ? ledger
                           : ledger.where((e) => e.kind == _filter).toList();
-                      final net = totalSales - totalExpenses;
                       final customers = acctSnap.data?.docs ?? const [];
 
                       final allCredits =
@@ -125,10 +183,17 @@ class _AccountsPageState extends State<AccountsPage> {
                           });
 
                       int pendingCount = 0;
+                      num waivedTotal = 0;
+                      final waivedCredits =
+                          <QueryDocumentSnapshot<Map<String, dynamic>>>[];
                       for (final c in allCredits) {
-                        if ((c.data()['status'] ?? 'pending') == 'pending') {
+                        final st = c.data()['status'] ?? 'pending';
+                        if (st == 'pending') {
                           pendingCount++;
                           pendingCreditsTotal += toNum(c.data()['dueAmount']);
+                        } else if (st == 'waived') {
+                          waivedCredits.add(c);
+                          waivedTotal += toNum(c.data()['waivedAmount']);
                         }
                       }
 
@@ -166,28 +231,248 @@ class _AccountsPageState extends State<AccountsPage> {
                                   AppColors.error,
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _MiniStat(
-                                  'Credits due',
-                                  money(pendingCreditsTotal),
-                                  AppColors.primary,
-                                ),
-                              ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: _MiniStat(
-                                  'Net today',
-                                  money(net),
+                                  'Purchases',
+                                  money(totalPurchases),
                                   AppColors.info,
                                 ),
                               ),
                             ],
                           ),
+                          const SizedBox(height: 10),
+                          Card(
+                            child: InkWell(
+                              onTap: () => setState(() => _filter = 'credits'),
+                              borderRadius: BorderRadius.circular(10),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 36,
+                                      height: 36,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primarySoft,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Icon(
+                                        Icons.schedule,
+                                        color: AppColors.primary,
+                                        size: 20,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Credits pending',
+                                            style: AppTheme.label(14),
+                                          ),
+                                          Text(
+                                            '$pendingCount '
+                                            '${pendingCount == 1 ? 'unpaid bill' : 'unpaid bills'}',
+                                            style: AppTheme.body(12),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Text(
+                                      money(pendingCreditsTotal),
+                                      style: AppTheme.title(
+                                        18,
+                                        color: AppColors.primary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: () => setState(
+                                    () => _entryDrawerKind = 'expense',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppColors.expenseBg,
+                                    foregroundColor: AppColors.expenseInk,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: const Text('Add expense'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: () => setState(
+                                    () => _entryDrawerKind = 'purchase',
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppColors.infoBg,
+                                    foregroundColor: AppColors.infoInk,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: const Text('Add purchase'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_entryDrawerKind != null) ...[
+                            const SizedBox(height: 12),
+                            Card(
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(
+                                          _entryDrawerKind == 'expense'
+                                              ? 'New expense'
+                                              : 'New purchase',
+                                          style: AppTheme.title(16),
+                                        ),
+                                        SegmentedButton<String>(
+                                          segments: const [
+                                            ButtonSegment(
+                                              value: 'expense',
+                                              label: Text('Expense'),
+                                            ),
+                                            ButtonSegment(
+                                              value: 'purchase',
+                                              label: Text('Purchase'),
+                                            ),
+                                          ],
+                                          selected: {_entryDrawerKind!},
+                                          onSelectionChanged: (s) => setState(
+                                            () => _entryDrawerKind = s.first,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    TextField(
+                                      controller: _entryTitleCtrl,
+                                      decoration: InputDecoration(
+                                        labelText: _entryDrawerKind == 'expense'
+                                            ? 'Description *'
+                                            : 'Item / Vendor *',
+                                        border: const OutlineInputBorder(),
+                                        isDense: true,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: TextField(
+                                            controller: _entryAmtCtrl,
+                                            keyboardType:
+                                                const TextInputType.numberWithOptions(
+                                                  decimal: true,
+                                                ),
+                                            decoration: const InputDecoration(
+                                              labelText: 'Amount (₹) *',
+                                              border: OutlineInputBorder(),
+                                              isDense: true,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child:
+                                              DropdownButtonFormField<String>(
+                                                initialValue: _entryPaidVia,
+                                                decoration:
+                                                    const InputDecoration(
+                                                      labelText: 'Paid via',
+                                                      border:
+                                                          OutlineInputBorder(),
+                                                      isDense: true,
+                                                    ),
+                                                items: const [
+                                                  DropdownMenuItem(
+                                                    value: 'Cash',
+                                                    child: Text('Cash'),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'Online',
+                                                    child: Text('Online'),
+                                                  ),
+                                                  DropdownMenuItem(
+                                                    value: 'Bank',
+                                                    child: Text('Bank'),
+                                                  ),
+                                                ],
+                                                onChanged: (v) => setState(
+                                                  () => _entryPaidVia =
+                                                      v ?? 'Cash',
+                                                ),
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        OutlinedButton(
+                                          onPressed: _savingEntry
+                                              ? null
+                                              : () => setState(
+                                                  () => _entryDrawerKind = null,
+                                                ),
+                                          child: const Text('Cancel'),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        FilledButton(
+                                          onPressed: _savingEntry
+                                              ? null
+                                              : _saveLedgerEntry,
+                                          child: _savingEntry
+                                              ? const SizedBox(
+                                                  width: 16,
+                                                  height: 16,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                        color:
+                                                            AppColors.onPrimary,
+                                                      ),
+                                                )
+                                              : Text(
+                                                  _entryDrawerKind == 'expense'
+                                                      ? 'Save expense'
+                                                      : 'Save purchase',
+                                                ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 16),
                           SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
@@ -196,8 +481,13 @@ class _AccountsPageState extends State<AccountsPage> {
                                 for (final f in [
                                   ('all', 'All'),
                                   ('sale', 'Sales'),
-                                  ('expense', 'Expenses'),
                                   ('credits', 'Credits ($pendingCount)'),
+                                  (
+                                    'waived',
+                                    'Waived (${waivedCredits.length})',
+                                  ),
+                                  ('expense', 'Expenses'),
+                                  ('purchase', 'Purchases'),
                                   ('customers', 'Customers'),
                                 ]) ...[
                                   ChoiceChip(
@@ -237,6 +527,46 @@ class _AccountsPageState extends State<AccountsPage> {
                               )
                             else
                               for (final doc in allCredits) ...[
+                                CreditCardTile(creditDoc: doc),
+                                const SizedBox(height: 8),
+                              ],
+                          ] else if (_filter == 'waived') ...[
+                            Card(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Total waived (${waivedCredits.length})',
+                                      style: AppTheme.label(14),
+                                    ),
+                                    Text(
+                                      money(waivedTotal),
+                                      style: AppTheme.title(
+                                        16,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            if (waivedCredits.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 28),
+                                child: EmptyState(
+                                  icon: Icons.do_not_disturb_on_outlined,
+                                  text: 'No waived credits',
+                                ),
+                              )
+                            else
+                              for (final doc in waivedCredits) ...[
                                 CreditCardTile(creditDoc: doc),
                                 const SizedBox(height: 8),
                               ],
@@ -308,9 +638,7 @@ class _AccountsPageState extends State<AccountsPage> {
                                                   style: AppTheme.body(11),
                                                 ),
                                                 Text(
-                                                  money(
-                                                    toNum(data['balance']),
-                                                  ),
+                                                  money(toNum(data['balance'])),
                                                   style: AppTheme.title(
                                                     16,
                                                     color: AppColors.primary,

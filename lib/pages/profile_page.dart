@@ -84,7 +84,7 @@ class ProfilePage extends StatelessWidget {
           ),
           const SizedBox(height: 24),
           OutlinedButton.icon(
-            onPressed: () => FirebaseAuth.instance.signOut(),
+            onPressed: () => DeviceSession.signOut(),
             icon: const Icon(Icons.logout),
             label: const Text('Sign out'),
           ),

@@ -1,16 +1,122 @@
 part of '../main.dart';
 
-class LicenseGate extends StatelessWidget {
+class DeviceSession {
+  DeviceSession._();
+
+  static const _prefsKey = 'aju_pos_device_id';
+  static String? _cachedId;
+
+  /// Returns a persistent unique ID for this app installation.
+  /// Persists across restarts until the app is uninstalled or cache/data cleared.
+  static Future<String> getOrCreateId() async {
+    if (_cachedId != null) return _cachedId!;
+    final prefs = await SharedPreferences.getInstance();
+    var id = prefs.getString(_prefsKey);
+    if (id == null || id.isEmpty) {
+      final rand = math.Random.secure().nextInt(0x7fffffff).toRadixString(36);
+      final ts = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
+      id = 'dev_${ts}_$rand';
+      await prefs.setString(_prefsKey, id);
+    }
+    _cachedId = id;
+    return id;
+  }
+
+  /// Releases this device from `users/{uid}.activeDevices` and signs out.
+  static Future<void> signOut() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      try {
+        final deviceId = await getOrCreateId();
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(user.uid)
+            .update({
+              'activeDevices': FieldValue.arrayRemove([deviceId]),
+            });
+      } catch (_) {
+        // Best-effort release; always proceed to sign out.
+      }
+    }
+    await FirebaseAuth.instance.signOut();
+  }
+}
+
+class LicenseGate extends StatefulWidget {
   const LicenseGate({super.key, required this.user});
 
   final User user;
 
   @override
+  State<LicenseGate> createState() => _LicenseGateState();
+}
+
+class _LicenseGateState extends State<LicenseGate> {
+  String? _deviceId;
+  bool _registering = false;
+  bool _takingOver = false;
+  bool _wasActive = false;
+  String? _registerError;
+
+  @override
+  void initState() {
+    super.initState();
+    DeviceSession.getOrCreateId().then((id) {
+      if (mounted) setState(() => _deviceId = id);
+    });
+  }
+
+  Future<void> _registerDevice(String deviceId) async {
+    if (_registering) return;
+    _registering = true;
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.user.uid)
+          .update({
+            'activeDevices': FieldValue.arrayUnion([deviceId]),
+            'lastActiveAt': FieldValue.serverTimestamp(),
+          });
+      if (mounted) setState(() => _registerError = null);
+    } catch (e) {
+      if (mounted) setState(() => _registerError = e.toString());
+    } finally {
+      _registering = false;
+    }
+  }
+
+  Future<void> _takeOverSession(String deviceId) async {
+    if (_takingOver) return;
+    setState(() {
+      _takingOver = true;
+      _registerError = null;
+    });
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.user.uid)
+          .update({
+            'activeDevices': [deviceId],
+            'lastActiveAt': FieldValue.serverTimestamp(),
+          });
+    } catch (e) {
+      if (mounted) setState(() => _registerError = e.toString());
+    } finally {
+      if (mounted) setState(() => _takingOver = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final deviceId = _deviceId;
+    if (deviceId == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance
           .collection('users')
-          .doc(user.uid)
+          .doc(widget.user.uid)
           .snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -35,6 +141,52 @@ class LicenseGate extends StatelessWidget {
             message: 'This account license is no longer active.',
           );
         }
+
+        // Device limit enforcement (defaults to 1 device at a time).
+        final maxDevices = data['maxDevices'] is int
+            ? data['maxDevices'] as int
+            : 1;
+        final rawDevices = data['activeDevices'];
+        final activeDevices = rawDevices is List
+            ? rawDevices.map((e) => e.toString()).toList()
+            : <String>[];
+
+        if (!activeDevices.contains(deviceId)) {
+          if (activeDevices.length >= maxDevices) {
+            return StatusPage(
+              icon: Icons.devices_other,
+              title: _wasActive ? 'Signed out' : 'Device limit reached',
+              message: _wasActive
+                  ? 'You signed out this device from another login.'
+                  : 'This account is limited to $maxDevices '
+                        '${maxDevices == 1 ? 'device' : 'devices'} at a time '
+                        'and is already active elsewhere.',
+              primaryActionLabel: maxDevices > 0
+                  ? 'Sign out from other device'
+                  : null,
+              onPrimaryAction: maxDevices > 0
+                  ? () => _takeOverSession(deviceId)
+                  : null,
+              busy: _takingOver,
+            );
+          }
+          if (_registerError != null) {
+            return StatusPage(
+              icon: Icons.error_outline,
+              title: 'Device registration failed',
+              message: _registerError!,
+            );
+          }
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _registerDevice(deviceId);
+          });
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        _wasActive = true;
+
         final planDays = data['licensePlanDays'] is int
             ? data['licensePlanDays'] as int
             : 30;
@@ -42,7 +194,7 @@ class LicenseGate extends StatelessWidget {
             ? data['licenseExtensionDays'] as int
             : 0;
         return MainShell(
-          user: user,
+          user: widget.user,
           licenseExpiresAt: expires.toDate(),
           planDays: planDays,
           extensionDays: extensionDays,
@@ -58,11 +210,17 @@ class StatusPage extends StatelessWidget {
     required this.title,
     required this.message,
     this.icon = Icons.info_outline,
+    this.primaryActionLabel,
+    this.onPrimaryAction,
+    this.busy = false,
   });
 
   final String title;
   final String message;
   final IconData icon;
+  final String? primaryActionLabel;
+  final VoidCallback? onPrimaryAction;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -77,15 +235,19 @@ class StatusPage extends StatelessWidget {
                 padding: const EdgeInsets.all(32),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    CircleAvatar(
-                      radius: 36,
-                      backgroundColor: AppColors.error.withValues(alpha: 0.1),
-                      child: Icon(icon, size: 36, color: AppColors.error),
+                    Center(
+                      child: CircleAvatar(
+                        radius: 36,
+                        backgroundColor: AppColors.error.withValues(alpha: 0.1),
+                        child: Icon(icon, size: 36, color: AppColors.error),
+                      ),
                     ),
                     const SizedBox(height: 20),
                     Text(
                       title,
+                      textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.headlineSmall
                           ?.copyWith(fontWeight: FontWeight.w700),
                     ),
@@ -96,8 +258,26 @@ class StatusPage extends StatelessWidget {
                       style: const TextStyle(color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: 24),
+                    if (primaryActionLabel != null &&
+                        onPrimaryAction != null) ...[
+                      FilledButton.icon(
+                        onPressed: busy ? null : onPrimaryAction,
+                        icon: busy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: AppColors.onPrimary,
+                                ),
+                              )
+                            : const Icon(Icons.devices),
+                        label: Text(primaryActionLabel!),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     OutlinedButton.icon(
-                      onPressed: () => FirebaseAuth.instance.signOut(),
+                      onPressed: busy ? null : () => DeviceSession.signOut(),
                       icon: const Icon(Icons.logout),
                       label: const Text('Sign out'),
                     ),

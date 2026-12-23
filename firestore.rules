@@ -11,7 +11,13 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create, update, delete: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activeDevices', 'lastActiveAt'])
+        && request.resource.data.activeDevices.size() <= resource.data.get('maxDevices', 1)
+      );
     }
 
     match /products/{documentId} {

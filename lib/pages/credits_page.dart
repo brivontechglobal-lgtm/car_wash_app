@@ -1,92 +1,72 @@
 part of '../main.dart';
 
-/// Opens a dialog to receive a full or partial payment for a pending credit
-/// via Cash or Online. Atomically records the sale in `purchases` and updates
-/// the credit's `paidAmount`, `dueAmount`, `status`, and `payments` history.
-Future<void> showReceiveCreditDialog(
-  BuildContext context,
-  QueryDocumentSnapshot<Map<String, dynamic>> creditDoc,
-) {
-  return showDialog<void>(
-    context: context,
-    builder: (_) => _ReceiveCreditDialog(creditDoc: creditDoc),
-  );
-}
-
-class _ReceiveCreditDialog extends StatefulWidget {
-  const _ReceiveCreditDialog({required this.creditDoc});
+/// Card for a single credit record with an inline expandable Settle drawer
+/// supporting partial/full Cash or Online payments and "No need (Waive)".
+class CreditCardTile extends StatefulWidget {
+  const CreditCardTile({super.key, required this.creditDoc});
 
   final QueryDocumentSnapshot<Map<String, dynamic>> creditDoc;
 
   @override
-  State<_ReceiveCreditDialog> createState() => _ReceiveCreditDialogState();
+  State<CreditCardTile> createState() => _CreditCardTileState();
 }
 
-class _ReceiveCreditDialogState extends State<_ReceiveCreditDialog> {
-  late final num _due = toNum(widget.creditDoc.data()['dueAmount']);
-  late final num _paidSoFar = toNum(widget.creditDoc.data()['paidAmount']);
-  late final num _billTotal = toNum(widget.creditDoc.data()['unitPrice']) > 0
-      ? toNum(widget.creditDoc.data()['unitPrice'])
-      : _due + _paidSoFar;
-
-  late final TextEditingController _amountCtrl = TextEditingController(
-    text: _due.toStringAsFixed(_due % 1 == 0 ? 0 : 2),
-  );
-  String _mode = 'Cash';
-  String? _error;
+class _CreditCardTileState extends State<CreditCardTile> {
+  bool _expanded = false;
   bool _saving = false;
+  String _settleMode = 'Cash';
+  final _amtCtrl = TextEditingController();
 
   @override
   void dispose() {
-    _amountCtrl.dispose();
+    _amtCtrl.dispose();
     super.dispose();
   }
 
-  num get _enteredAmount => num.tryParse(_amountCtrl.text.trim()) ?? 0;
-
-  num get _remainingAfter {
-    final rem = _due - _enteredAmount;
-    return rem < 0 ? 0 : rem;
+  void _toggleExpand(num due) {
+    setState(() {
+      _expanded = !_expanded;
+      if (_expanded) {
+        _amtCtrl.text = due.toStringAsFixed(due % 1 == 0 ? 0 : 2);
+      }
+    });
   }
 
-  Future<void> _submit() async {
-    final amount = _enteredAmount;
-    if (amount <= 0) {
-      setState(() => _error = 'Enter an amount above ₹0');
-      return;
-    }
-    if (amount > _due) {
-      setState(() => _error = 'Amount cannot exceed due (${money(_due)})');
+  Future<void> _confirmSettle() async {
+    if (_saving) return;
+    final data = widget.creditDoc.data();
+    final due = toNum(data['dueAmount']);
+    final entered = num.tryParse(_amtCtrl.text.trim()) ?? due;
+    final paid = entered.clamp(0, due);
+    if (paid <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter an amount above ₹0')),
+      );
       return;
     }
 
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-
+    setState(() => _saving = true);
     try {
       final db = FirebaseFirestore.instance;
-      final data = widget.creditDoc.data();
-      final newDue = _due - amount;
-      final isSettled = newDue <= 0;
+      final remaining = due - paid;
+      final isSettled = remaining <= 0;
       final billNo = data['billNo']?.toString() ?? '#BILL';
       final vehicle = data['vehicle']?.toString() ?? 'Walk-in';
       final customer = data['customer']?.toString() ?? 'Walk-in Credit';
       final pkgName = data['productName']?.toString() ?? 'Wash service';
 
       final paymentEntry = {
-        'amount': amount,
-        'mode': _mode,
+        'amount': paid,
+        'mode': _settleMode,
         'at': Timestamp.now(),
       };
 
       final batch = db.batch();
       batch.update(db.collection('credits').doc(widget.creditDoc.id), {
-        'paidAmount': FieldValue.increment(amount),
-        'dueAmount': newDue < 0 ? 0 : newDue,
+        'paidAmount': FieldValue.increment(paid),
+        'dueAmount': remaining < 0 ? 0 : remaining,
         'status': isSettled ? 'settled' : 'pending',
-        'lastPaymentMode': _mode,
+        'lastPaymentMode': _settleMode,
         'lastPaidAt': FieldValue.serverTimestamp(),
         if (isSettled) 'settledAt': FieldValue.serverTimestamp(),
         'payments': FieldValue.arrayUnion([paymentEntry]),
@@ -101,227 +81,90 @@ class _ReceiveCreditDialogState extends State<_ReceiveCreditDialog> {
         'productId': data['productId'],
         'productName': pkgName,
         'quantity': 1,
-        'unitPrice': amount,
-        'total': amount,
+        'unitPrice': paid,
+        'total': paid,
         'paymentMode': isSettled
-            ? 'Credit settled · $_mode'
-            : 'Credit paid · $_mode',
+            ? 'Credit settled · $_settleMode'
+            : 'Part credit settled · $_settleMode',
         'createdAt': FieldValue.serverTimestamp(),
       });
       await batch.commit();
 
       if (!mounted) return;
-      Navigator.pop(context);
+      setState(() {
+        _expanded = false;
+        _saving = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             isSettled
-                ? 'Collected ${money(amount)} ($_mode) · $billNo settled'
-                : 'Collected ${money(amount)} ($_mode) · ${money(newDue)} still due',
+                ? 'Collected ${money(paid)} ($_settleMode) · $billNo settled'
+                : 'Collected ${money(paid)} ($_settleMode) · '
+                      '${money(remaining)} still due',
           ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not settle credit: $e')),
+      );
+    }
+  }
+
+  Future<void> _waiveCredit() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final data = widget.creditDoc.data();
+      final due = toNum(data['dueAmount']);
+      final billNo = data['billNo']?.toString() ?? '#BILL';
+      await FirebaseFirestore.instance
+          .collection('credits')
+          .doc(widget.creditDoc.id)
+          .update({
+            'status': 'waived',
+            'waivedAmount': due,
+            'dueAmount': 0,
+            'waivedAt': FieldValue.serverTimestamp(),
+          });
+      if (!mounted) return;
       setState(() {
+        _expanded = false;
         _saving = false;
-        _error = 'Could not record payment: $e';
       });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$billNo waived (${money(due)})')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not waive credit: $e')),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final data = widget.creditDoc.data();
-    final customer = data['customer']?.toString() ?? 'Walk-in Credit';
-    final vehicle = data['vehicle']?.toString() ?? 'Walk-in';
-    final billNo = data['billNo']?.toString() ?? '#BILL';
-    final isFull = _enteredAmount >= _due && _enteredAmount > 0;
-
-    return AlertDialog(
-      title: Text('Collect credit payment', style: AppTheme.title(18)),
-      content: SizedBox(
-        width: 400,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('$customer · $vehicle', style: AppTheme.label(14)),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$billNo · Bill ${money(_billTotal)} · '
-                      'Paid ${money(_paidSoFar)}',
-                      style: AppTheme.mono(11.5),
-                    ),
-                    const Divider(height: 16, color: AppColors.border),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Balance due', style: AppTheme.label(12)),
-                        Text(
-                          money(_due),
-                          style: AppTheme.title(16, color: AppColors.primary),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: _amountCtrl,
-                autofocus: true,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                onChanged: (_) => setState(() => _error = null),
-                decoration: InputDecoration(
-                  labelText: 'Amount received (₹)',
-                  isDense: true,
-                  suffixIcon: TextButton(
-                    onPressed: () {
-                      _amountCtrl.text = _due.toStringAsFixed(
-                        _due % 1 == 0 ? 0 : 2,
-                      );
-                      setState(() => _error = null);
-                    },
-                    child: Text(
-                      'Full',
-                      style: AppTheme.label(12, color: AppColors.primary),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Received via',
-                style: AppTheme.label(12, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  for (final mode in ['Cash', 'Online']) ...[
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => setState(() => _mode = mode),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 11),
-                          decoration: BoxDecoration(
-                            color: _mode == mode
-                                ? AppColors.primarySoft
-                                : AppColors.surfaceMuted,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: _mode == mode
-                                  ? AppColors.primary
-                                  : AppColors.border,
-                            ),
-                          ),
-                          alignment: Alignment.center,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                mode == 'Cash'
-                                    ? Icons.payments_outlined
-                                    : Icons.qr_code_2_outlined,
-                                size: 17,
-                                color: _mode == mode
-                                    ? AppColors.primary
-                                    : AppColors.textPrimary,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                mode,
-                                style: AppTheme.label(
-                                  13,
-                                  color: _mode == mode
-                                      ? AppColors.primary
-                                      : AppColors.textPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (mode == 'Cash') const SizedBox(width: 8),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                isFull
-                    ? 'Marks $billNo as fully paid via $_mode.'
-                    : 'Adds ${money(_enteredAmount < 0 ? 0 : _enteredAmount)} '
-                          'to sales ($_mode) · ${money(_remainingAfter)} stays due.',
-                style: AppTheme.body(12),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _error!,
-                  style: AppTheme.label(12, color: AppColors.error),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _submit,
-          child: _saving
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: AppColors.onPrimary,
-                  ),
-                )
-              : Text(isFull ? 'Settle full' : 'Save payment'),
-        ),
-      ],
-    );
-  }
-}
-
-class CreditCardTile extends StatelessWidget {
-  const CreditCardTile({super.key, required this.creditDoc});
-
-  final QueryDocumentSnapshot<Map<String, dynamic>> creditDoc;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = creditDoc.data();
+    final c = widget.creditDoc.data();
     final status = c['status']?.toString() ?? 'pending';
     final isSettled = status == 'settled';
-    final customer = c['customer']?.toString() ?? 'Walk-in Credit';
+    final isWaived = status == 'waived';
+    final isPending = !isSettled && !isWaived;
+
+    final customer = c['customer']?.toString() ?? 'Walk-in';
     final vehicle = c['vehicle']?.toString() ?? 'Walk-in';
     final billNo = c['billNo']?.toString() ?? '#BILL';
     final pkg = c['productName']?.toString() ?? 'Wash';
     final paid = toNum(c['paidAmount']);
     final due = toNum(c['dueAmount']);
+    final waivedAmt = toNum(c['waivedAmount']);
     final billTotal = toNum(c['unitPrice']) > 0
         ? toNum(c['unitPrice'])
-        : paid + due;
+        : paid + due + waivedAmt;
     final rawPayments = c['payments'];
     final payments = rawPayments is List
         ? rawPayments.whereType<Map>().toList()
@@ -329,7 +172,7 @@ class CreditCardTile extends StatelessWidget {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -341,16 +184,22 @@ class CreditCardTile extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: isSettled
                         ? AppColors.salesBg
-                        : AppColors.primarySoft,
+                        : (isWaived
+                              ? AppColors.surfaceSubtle
+                              : AppColors.primarySoft),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(
                     isSettled
                         ? Icons.check_circle_outline
-                        : Icons.schedule,
+                        : (isWaived
+                              ? Icons.do_not_disturb_on_outlined
+                              : Icons.schedule),
                     color: isSettled
                         ? AppColors.salesBadgeInk
-                        : AppColors.primary,
+                        : (isWaived
+                              ? AppColors.textSecondary
+                              : AppColors.primary),
                     size: 20,
                   ),
                 ),
@@ -365,7 +214,9 @@ class CreditCardTile extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(
-                        '$billNo · $pkg',
+                        isPending
+                            ? '$billNo · $pkg · ${money(due)} due'
+                            : '$billNo · $pkg',
                         style: AppTheme.mono(11.5),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -373,27 +224,9 @@ class CreditCardTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (isSettled)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.salesBg,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      'Paid',
-                      style: AppTheme.label(
-                        12,
-                        color: AppColors.salesBadgeInk,
-                      ),
-                    ),
-                  )
-                else
+                if (isPending)
                   TextButton.icon(
-                    onPressed: () => showReceiveCreditDialog(context, creditDoc),
+                    onPressed: () => _toggleExpand(due),
                     style: TextButton.styleFrom(
                       backgroundColor: AppColors.salesBg,
                       foregroundColor: AppColors.salesBadgeInk,
@@ -404,43 +237,156 @@ class CreditCardTile extends StatelessWidget {
                     ),
                     icon: const Icon(Icons.payments_outlined, size: 16),
                     label: Text(
-                      'Collect',
+                      'Settle',
                       style: AppTheme.label(
                         12,
                         color: AppColors.salesBadgeInk,
                       ),
                     ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSettled
+                          ? AppColors.salesBg
+                          : AppColors.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      isSettled ? 'Paid' : 'Waived',
+                      style: AppTheme.label(
+                        12,
+                        color: isSettled
+                            ? AppColors.salesBadgeInk
+                            : AppColors.textSecondary,
+                      ),
+                    ),
                   ),
               ],
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceMuted,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Bill ${money(billTotal)} · Paid ${money(paid)}',
-                      style: AppTheme.body(12),
-                      overflow: TextOverflow.ellipsis,
+            if (_expanded && isPending) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _amtCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [MaxAmountFormatter(due)],
+                            decoration: const InputDecoration(
+                              labelText: 'Amount given (₹)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _settleMode,
+                            decoration: const InputDecoration(
+                              labelText: 'Received via',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'Cash',
+                                child: Text('Cash'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'Online',
+                                child: Text('Online'),
+                              ),
+                            ],
+                            onChanged: (v) => setState(
+                              () => _settleMode = v ?? 'Cash',
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  Text(
-                    isSettled ? 'Settled' : '${money(due)} due',
-                    style: AppTheme.label(
-                      12.5,
-                      color: isSettled
-                          ? AppColors.salesInk
-                          : AppColors.primary,
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        OutlinedButton(
+                          onPressed: _saving ? null : _waiveCredit,
+                          child: const Text('No need (Waive)'),
+                        ),
+                        FilledButton(
+                          onPressed: _saving ? null : _confirmSettle,
+                          child: _saving
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.onPrimary,
+                                  ),
+                                )
+                              : const Text('Add to sale'),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
+            ],
+            if (!isPending || paid > 0 || payments.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Bill ${money(billTotal)} · Paid ${money(paid)}',
+                        style: AppTheme.body(12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      isSettled
+                          ? 'Settled'
+                          : (isWaived
+                                ? 'Waived (${money(waivedAmt)})'
+                                : '${money(due)} due'),
+                      style: AppTheme.label(
+                        12.5,
+                        color: isSettled
+                            ? AppColors.salesInk
+                            : (isWaived
+                                  ? AppColors.textSecondary
+                                  : AppColors.primary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (payments.isNotEmpty) ...[
               const SizedBox(height: 6),
               Wrap(
@@ -481,7 +427,7 @@ class CreditsPage extends StatefulWidget {
 }
 
 class _CreditsPageState extends State<CreditsPage> {
-  String _filter = 'pending'; // 'pending' | 'settled' | 'all'
+  String _filter = 'pending'; // 'pending' | 'settled' | 'waived' | 'all'
 
   @override
   Widget build(BuildContext context) {
@@ -528,20 +474,29 @@ class _CreditsPageState extends State<CreditsPage> {
             final settledDocs = allDocs
                 .where((d) => d.data()['status'] == 'settled')
                 .toList();
+            final waivedDocs = allDocs
+                .where((d) => d.data()['status'] == 'waived')
+                .toList();
 
             num totalDue = 0;
             num totalCollected = 0;
+            num totalWaived = 0;
             for (final d in allDocs) {
               final data = d.data();
               if ((data['status'] ?? 'pending') == 'pending') {
                 totalDue += toNum(data['dueAmount']);
+              }
+              if (data['status'] == 'waived') {
+                totalWaived += toNum(data['waivedAmount']);
               }
               totalCollected += toNum(data['paidAmount']);
             }
 
             final visible = _filter == 'pending'
                 ? pendingDocs
-                : (_filter == 'settled' ? settledDocs : allDocs);
+                : (_filter == 'settled'
+                      ? settledDocs
+                      : (_filter == 'waived' ? waivedDocs : allDocs));
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -591,9 +546,9 @@ class _CreditsPageState extends State<CreditsPage> {
                               AppColors.salesInk,
                             ),
                             _ReportCol(
-                              'Settled',
-                              '${settledDocs.length}',
-                              AppColors.info,
+                              'Waived',
+                              money(totalWaived),
+                              AppColors.textSecondary,
                             ),
                           ],
                         ),
@@ -602,23 +557,39 @@ class _CreditsPageState extends State<CreditsPage> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                SegmentedButton<String>(
-                  segments: [
-                    ButtonSegment(
-                      value: 'pending',
-                      label: Text('Pending (${pendingDocs.length})'),
-                    ),
-                    ButtonSegment(
-                      value: 'settled',
-                      label: Text('Paid (${settledDocs.length})'),
-                    ),
-                    ButtonSegment(
-                      value: 'all',
-                      label: Text('All (${allDocs.length})'),
-                    ),
-                  ],
-                  selected: {_filter},
-                  onSelectionChanged: (s) => setState(() => _filter = s.first),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final f in [
+                        ('pending', 'Pending (${pendingDocs.length})'),
+                        ('settled', 'Paid (${settledDocs.length})'),
+                        ('waived', 'Waived (${waivedDocs.length})'),
+                        ('all', 'All (${allDocs.length})'),
+                      ]) ...[
+                        ChoiceChip(
+                          label: Text(f.$2),
+                          selected: _filter == f.$1,
+                          onSelected: (_) => setState(() => _filter = f.$1),
+                          selectedColor: AppColors.primarySoft,
+                          backgroundColor: AppColors.surface,
+                          side: BorderSide(
+                            color: _filter == f.$1
+                                ? AppColors.primary
+                                : AppColors.border,
+                          ),
+                          labelStyle: AppTheme.label(
+                            12.5,
+                            color: _filter == f.$1
+                                ? AppColors.primary
+                                : AppColors.textPrimary,
+                          ),
+                          showCheckmark: false,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 12),
                 if (visible.isEmpty)
@@ -630,7 +601,9 @@ class _CreditsPageState extends State<CreditsPage> {
                           ? 'No pending credits'
                           : (_filter == 'settled'
                                 ? 'No settled credits yet'
-                                : 'No credits recorded yet'),
+                                : (_filter == 'waived'
+                                      ? 'No waived credits'
+                                      : 'No credits recorded yet')),
                     ),
                   )
                 else
