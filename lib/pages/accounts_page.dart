@@ -1,7 +1,9 @@
 part of '../main.dart';
 
 class AccountsPage extends StatefulWidget {
-  const AccountsPage({super.key});
+  const AccountsPage({super.key, required this.dateFilter});
+
+  final DateFilterController dateFilter;
 
   @override
   State<AccountsPage> createState() => _AccountsPageState();
@@ -59,21 +61,19 @@ class _AccountsPageState extends State<AccountsPage> {
   @override
   Widget build(BuildContext context) {
     final db = FirebaseFirestore.instance;
-    final todayStart = periodStart('Daily');
-    final startTs = Timestamp.fromDate(todayStart);
 
     return ContentWrap(
       maxWidth: 760,
       child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: db
             .collection('purchases')
-            .where('createdAt', isGreaterThanOrEqualTo: startTs)
+            .orderBy('createdAt', descending: true)
             .snapshots(),
         builder: (context, salesSnap) {
           return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: db
                 .collection('expenses')
-                .where('createdAt', isGreaterThanOrEqualTo: startTs)
+                .orderBy('createdAt', descending: true)
                 .snapshots(),
             builder: (context, expSnap) {
               return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -85,6 +85,9 @@ class _AccountsPageState extends State<AccountsPage> {
                         .orderBy('createdAt', descending: true)
                         .snapshots(),
                     builder: (context, acctSnap) {
+                      return ListenableBuilder(
+                        listenable: widget.dateFilter,
+                        builder: (context, _) {
                       num totalSales = 0;
                       num totalExpenses = 0;
                       num totalPurchases = 0;
@@ -102,6 +105,11 @@ class _AccountsPageState extends State<AccountsPage> {
 
                       for (final d in salesSnap.data?.docs ?? const []) {
                         final data = d.data();
+                        if (!widget.dateFilter.matchesTimestamp(
+                          data['createdAt'],
+                        )) {
+                          continue;
+                        }
                         final total = toNum(data['total']);
                         totalSales += total;
                         final ts = data['createdAt'];
@@ -124,6 +132,11 @@ class _AccountsPageState extends State<AccountsPage> {
 
                       for (final d in expSnap.data?.docs ?? const []) {
                         final data = d.data();
+                        if (!widget.dateFilter.matchesTimestamp(
+                          data['createdAt'],
+                        )) {
+                          continue;
+                        }
                         final amount = toNum(data['amount']);
                         final kind = data['kind'] == 'purchase'
                             ? 'purchase'
@@ -208,11 +221,13 @@ class _AccountsPageState extends State<AccountsPage> {
                                 style: AppTheme.headline(20),
                               ),
                               Text(
-                                fmtDatePretty(todayStart),
+                                widget.dateFilter.displayLabel,
                                 style: AppTheme.body(12),
                               ),
                             ],
                           ),
+                          const SizedBox(height: 12),
+                          AjuDateFilterBar(controller: widget.dateFilter),
                           const SizedBox(height: 12),
                           Row(
                             children: [
@@ -707,6 +722,8 @@ class _AccountsPageState extends State<AccountsPage> {
                             ],
                           ],
                         ],
+                      );
+                        },
                       );
                     },
                   );

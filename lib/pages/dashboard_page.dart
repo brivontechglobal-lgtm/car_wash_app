@@ -8,6 +8,7 @@ class DashboardPage extends StatelessWidget {
     required this.planDays,
     required this.extensionDays,
     required this.onNavigate,
+    required this.dateFilter,
   });
 
   final User user;
@@ -15,12 +16,11 @@ class DashboardPage extends StatelessWidget {
   final int planDays;
   final int extensionDays;
   final ValueChanged<int> onNavigate;
+  final DateFilterController dateFilter;
 
   @override
   Widget build(BuildContext context) {
     final name = (user.email ?? 'there').split('@').first;
-    final todayStart = periodStart('Daily');
-    final startTs = Timestamp.fromDate(todayStart);
     final db = FirebaseFirestore.instance;
     final remainingDays = math.max(
       0,
@@ -38,7 +38,9 @@ class DashboardPage extends StatelessWidget {
             "Here's how today is going at your wash bay",
             style: AppTheme.body(14),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+          AjuDateFilterBar(controller: dateFilter),
+          const SizedBox(height: 16),
 
           // Shop License Expiry Card
           Card(
@@ -110,36 +112,52 @@ class DashboardPage extends StatelessWidget {
           StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: db
                 .collection('purchases')
-                .where('createdAt', isGreaterThanOrEqualTo: startTs)
+                .orderBy('createdAt', descending: true)
                 .snapshots(),
             builder: (context, sales) {
               return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                 stream: db
                     .collection('expenses')
-                    .where('createdAt', isGreaterThanOrEqualTo: startTs)
+                    .orderBy('createdAt', descending: true)
                     .snapshots(),
                 builder: (context, exp) {
-                  num income = 0;
-                  num expense = 0;
-                  final salesDocs = sales.data?.docs ?? const [];
-                  final expenseDocs = exp.data?.docs ?? const [];
-                  final bills = salesDocs.length;
-                  final expenseCount = expenseDocs.length;
+                  return ListenableBuilder(
+                    listenable: dateFilter,
+                    builder: (context, _) {
+                      num income = 0;
+                      num expense = 0;
+                      final salesDocs = (sales.data?.docs ?? const [])
+                          .where(
+                            (d) => dateFilter.matchesTimestamp(
+                              d.data()['createdAt'],
+                            ),
+                          )
+                          .toList();
+                      final expenseDocs = (exp.data?.docs ?? const [])
+                          .where(
+                            (d) => dateFilter.matchesTimestamp(
+                              d.data()['createdAt'],
+                            ),
+                          )
+                          .toList();
+                      final bills = salesDocs.length;
+                      final expenseCount = expenseDocs.length;
 
-                  for (final d in salesDocs) {
-                    income += toNum(d.data()['total']);
-                  }
-                  for (final d in expenseDocs) {
-                    expense += toNum(d.data()['amount']);
-                  }
+                      for (final d in salesDocs) {
+                        income += toNum(d.data()['total']);
+                      }
+                      for (final d in expenseDocs) {
+                        expense += toNum(d.data()['amount']);
+                      }
 
-                  final net = income - expense;
-                  final avgBill = bills == 0 ? 0 : (income / bills).round();
-                  final netColor = net >= 0
-                      ? AppColors.salesInk
-                      : AppColors.error;
+                      final net = income - expense;
+                      final avgBill =
+                          bills == 0 ? 0 : (income / bills).round();
+                      final netColor = net >= 0
+                          ? AppColors.salesInk
+                          : AppColors.error;
 
-                  return Column(
+                      return Column(
                     children: [
                       // Hero Sales + Net Card
                       Card(
@@ -284,6 +302,8 @@ class DashboardPage extends StatelessWidget {
                       ),
                     ],
                   );
+                    },
+                  );
                 },
               );
             },
@@ -348,7 +368,9 @@ class DashboardPage extends StatelessWidget {
           Card(
             child: InkWell(
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const DailyReportPage()),
+                MaterialPageRoute(
+                  builder: (_) => DailyReportPage(dateFilter: dateFilter),
+                ),
               ),
               borderRadius: BorderRadius.circular(10),
               child: Padding(

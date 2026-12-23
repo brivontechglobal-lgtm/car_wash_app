@@ -13,6 +13,8 @@ import 'constants/app_colors.dart';
 import 'constants/app_images.dart';
 import 'constants/app_theme.dart';
 import 'firebase_options.dart';
+import 'state/date_filter_controller.dart';
+import 'widgets/aju_date_filter_bar.dart';
 
 part 'pages/login_page.dart';
 part 'pages/auth_pages.dart';
@@ -831,6 +833,13 @@ const _dests = [
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  final DateFilterController _dateFilter = DateFilterController();
+
+  @override
+  void dispose() {
+    _dateFilter.dispose();
+    super.dispose();
+  }
 
   void _go(int i) => setState(() => _index = i);
 
@@ -846,10 +855,11 @@ class _MainShellState extends State<MainShell> {
         planDays: widget.planDays,
         extensionDays: widget.extensionDays,
         onNavigate: _go,
+        dateFilter: _dateFilter,
       ),
-      const BillingPage(),
+      BillingPage(dateFilter: _dateFilter),
       const ProductsPage(),
-      const AccountsPage(),
+      AccountsPage(dateFilter: _dateFilter),
       MorePage(
         user: widget.user,
         licenseExpiresAt: widget.licenseExpiresAt,

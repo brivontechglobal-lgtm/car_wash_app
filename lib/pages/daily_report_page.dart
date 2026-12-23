@@ -1,7 +1,9 @@
 part of '../main.dart';
 
 class DailyReportPage extends StatefulWidget {
-  const DailyReportPage({super.key});
+  const DailyReportPage({super.key, this.dateFilter});
+
+  final DateFilterController? dateFilter;
 
   @override
   State<DailyReportPage> createState() => _DailyReportPageState();
@@ -9,11 +11,18 @@ class DailyReportPage extends StatefulWidget {
 
 class _DailyReportPageState extends State<DailyReportPage> {
   String _tab = 'sales';
+  late final DateFilterController _localFilter = DateFilterController();
+
+  DateFilterController get _filter => widget.dateFilter ?? _localFilter;
+
+  @override
+  void dispose() {
+    _localFilter.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final todayStart = periodStart('Daily');
-    final startTs = Timestamp.fromDate(todayStart);
     final db = FirebaseFirestore.instance;
 
     return Scaffold(
@@ -45,13 +54,13 @@ class _DailyReportPageState extends State<DailyReportPage> {
       body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: db
             .collection('purchases')
-            .where('createdAt', isGreaterThanOrEqualTo: startTs)
+            .orderBy('createdAt', descending: true)
             .snapshots(),
         builder: (context, salesSnap) {
           return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: db
                 .collection('expenses')
-                .where('createdAt', isGreaterThanOrEqualTo: startTs)
+                .orderBy('createdAt', descending: true)
                 .snapshots(),
             builder: (context, expSnap) {
               return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -72,84 +81,112 @@ class _DailyReportPageState extends State<DailyReportPage> {
                     return const Center(child: CircularProgressIndicator());
                   }
 
-                  final salesDocs = salesSnap.data!.docs;
-                  final expDocs = expSnap.data!.docs;
-                  final pendingCredits =
-                      creditSnap.data!.docs
+                  return ListenableBuilder(
+                    listenable: _filter,
+                    builder: (context, _) {
+                      final salesDocs = salesSnap.data!.docs
+                          .where(
+                            (d) => _filter.matchesTimestamp(
+                              d.data()['createdAt'],
+                            ),
+                          )
+                          .toList();
+                      final expDocs = expSnap.data!.docs
+                          .where(
+                            (d) => _filter.matchesTimestamp(
+                              d.data()['createdAt'],
+                            ),
+                          )
+                          .toList();
+                      final pendingCredits =
+                          creditSnap.data!.docs
+                              .where(
+                                (d) =>
+                                    (d.data()['status'] ?? 'pending') ==
+                                        'pending' &&
+                                    _filter.matchesTimestamp(
+                                      d.data()['createdAt'],
+                                    ),
+                              )
+                              .toList()
+                            ..sort((a, b) {
+                              final ta = a.data()['createdAt'];
+                              final tb = b.data()['createdAt'];
+                              final da = ta is Timestamp
+                                  ? ta.toDate()
+                                  : DateTime.fromMillisecondsSinceEpoch(0);
+                              final dbTime = tb is Timestamp
+                                  ? tb.toDate()
+                                  : DateTime.fromMillisecondsSinceEpoch(0);
+                              return dbTime.compareTo(da);
+                            });
+
+                      final waivedCredits = creditSnap.data!.docs
                           .where(
                             (d) =>
-                                (d.data()['status'] ?? 'pending') == 'pending',
+                                d.data()['status'] == 'waived' &&
+                                _filter.matchesTimestamp(
+                                  d.data()['waivedAt'] ??
+                                      d.data()['createdAt'],
+                                ),
                           )
-                          .toList()
-                        ..sort((a, b) {
-                          final ta = a.data()['createdAt'];
-                          final tb = b.data()['createdAt'];
-                          final da = ta is Timestamp
-                              ? ta.toDate()
-                              : DateTime.fromMillisecondsSinceEpoch(0);
-                          final dbTime = tb is Timestamp
-                              ? tb.toDate()
-                              : DateTime.fromMillisecondsSinceEpoch(0);
-                          return dbTime.compareTo(da);
-                        });
+                          .toList();
 
-                  final waivedCredits = creditSnap.data!.docs
-                      .where((d) => d.data()['status'] == 'waived')
-                      .toList();
+                      num totalSales = 0;
+                      num totalExpenses = 0;
+                      num totalPendingCredits = 0;
+                      num totalWaived = 0;
+                      for (final d in salesDocs) {
+                        totalSales += toNum(d.data()['total']);
+                      }
+                      for (final d in expDocs) {
+                        totalExpenses += toNum(d.data()['amount']);
+                      }
+                      for (final d in pendingCredits) {
+                        totalPendingCredits += toNum(d.data()['dueAmount']);
+                      }
+                      for (final d in waivedCredits) {
+                        totalWaived += toNum(d.data()['waivedAmount']);
+                      }
+                      final netCash = totalSales - totalExpenses;
 
-                  num totalSales = 0;
-                  num totalExpenses = 0;
-                  num totalPendingCredits = 0;
-                  num totalWaived = 0;
-                  for (final d in salesDocs) {
-                    totalSales += toNum(d.data()['total']);
-                  }
-                  for (final d in expDocs) {
-                    totalExpenses += toNum(d.data()['amount']);
-                  }
-                  for (final d in pendingCredits) {
-                    totalPendingCredits += toNum(d.data()['dueAmount']);
-                  }
-                  for (final d in waivedCredits) {
-                    totalWaived += toNum(d.data()['waivedAmount']);
-                  }
-                  final netCash = totalSales - totalExpenses;
+                      // Group sales by productName
+                      final groupedSales =
+                          <
+                            String,
+                            ({int bills, num total, Set<String> customers})
+                          >{};
+                      for (final d in salesDocs) {
+                        final data = d.data();
+                        final name =
+                            data['productName']?.toString() ?? 'Wash service';
+                        final prev = groupedSales[name];
+                        final customers = prev?.customers ?? <String>{};
+                        final acct = data['accountName']?.toString() ?? '';
+                        if (acct.isNotEmpty) customers.add(acct);
+                        groupedSales[name] = (
+                          bills: (prev?.bills ?? 0) + 1,
+                          total: (prev?.total ?? 0) + toNum(data['total']),
+                          customers: customers,
+                        );
+                      }
 
-                  // Group sales by productName
-                  final groupedSales =
-                      <
-                        String,
-                        ({int bills, num total, Set<String> customers})
-                      >{};
-                  for (final d in salesDocs) {
-                    final data = d.data();
-                    final name =
-                        data['productName']?.toString() ?? 'Wash service';
-                    final prev = groupedSales[name];
-                    final customers = prev?.customers ?? <String>{};
-                    final acct = data['accountName']?.toString() ?? '';
-                    if (acct.isNotEmpty) customers.add(acct);
-                    groupedSales[name] = (
-                      bills: (prev?.bills ?? 0) + 1,
-                      total: (prev?.total ?? 0) + toNum(data['total']),
-                      customers: customers,
-                    );
-                  }
-
-                  return ContentWrap(
-                    maxWidth: 760,
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                      children: [
-                        Text(
-                          'Sales & Expense Report',
-                          style: AppTheme.headline(20),
-                        ),
-                        Text(
-                          fmtDateWeekday(todayStart),
-                          style: AppTheme.body(12),
-                        ),
-                        const SizedBox(height: 16),
+                      return ContentWrap(
+                        maxWidth: 760,
+                        child: ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                          children: [
+                            Text(
+                              'Sales & Expense Report',
+                              style: AppTheme.headline(20),
+                            ),
+                            Text(
+                              _filter.displayLabel,
+                              style: AppTheme.body(12),
+                            ),
+                            const SizedBox(height: 12),
+                            AjuDateFilterBar(controller: _filter),
+                            const SizedBox(height: 16),
                         Card(
                           child: Padding(
                             padding: const EdgeInsets.all(16),
@@ -326,6 +363,8 @@ class _DailyReportPageState extends State<DailyReportPage> {
                         ],
                       ],
                     ),
+                  );
+                    },
                   );
                 },
               );

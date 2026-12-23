@@ -35,7 +35,9 @@ class _VehicleProfile {
 }
 
 class BillingPage extends StatefulWidget {
-  const BillingPage({super.key});
+  const BillingPage({super.key, required this.dateFilter});
+
+  final DateFilterController dateFilter;
 
   @override
   State<BillingPage> createState() => _BillingPageState();
@@ -293,7 +295,6 @@ class _BillingPageState extends State<BillingPage> {
   @override
   Widget build(BuildContext context) {
     final db = FirebaseFirestore.instance;
-    final todayStart = periodStart('Daily');
 
     return ContentWrap(
       maxWidth: 760,
@@ -336,17 +337,6 @@ class _BillingPageState extends State<BillingPage> {
                   final allBills = billSnap.data?.docs ?? const [];
                   final allCredits = creditSnap.data?.docs ?? const [];
                   final directory = _buildDirectory(allBills, allCredits);
-
-                  int todayCount = 0;
-                  num todayTotal = 0;
-                  for (final d in allBills) {
-                    final ts = d.data()['createdAt'];
-                    final created = ts is Timestamp ? ts.toDate() : null;
-                    if (created == null || !created.isBefore(todayStart)) {
-                      todayCount++;
-                      todayTotal += toNum(d.data()['total']);
-                    }
-                  }
 
                   final credits =
                       allCredits
@@ -862,69 +852,102 @@ class _BillingPageState extends State<BillingPage> {
                         ],
                       ],
 
-                      // Today's Wash Bills
+                      // Filtered Wash Bills
                       const SizedBox(height: 24),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text("Today's wash bills", style: AppTheme.title(16)),
-                          Text(
-                            '$todayCount ${todayCount == 1 ? 'bill' : 'bills'} '
-                            '· ${money(todayTotal)}',
-                            style: AppTheme.body(12),
-                          ),
-                        ],
-                      ),
+                      AjuDateFilterBar(controller: widget.dateFilter),
                       const SizedBox(height: 12),
-                      if (billSnap.hasError)
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Text('${billSnap.error}'),
-                        )
-                      else if (!billSnap.hasData)
-                        const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      else if (allBills.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 28),
-                          child: EmptyState(
-                            icon: Icons.receipt_long_outlined,
-                            text: 'No bills yet',
-                          ),
-                        )
-                      else
-                        for (int i = 0; i < allBills.length; i++) ...[
-                          Builder(
-                            builder: (_) {
-                              final d = allBills[i].data();
-                              final ts = d['createdAt'];
-                              final when = ts is Timestamp
-                                  ? fmtTime(ts.toDate().toLocal())
-                                  : 'Just now';
-                              final billNum =
-                                  d['billNo']?.toString() ??
-                                  '#BILL-${(allBills.length - i).toString().padLeft(3, '0')}';
-                              final vehicle =
-                                  d['vehicle']?.toString() ??
-                                  d['accountName']?.toString() ??
-                                  'Walk-in';
-                              final prod =
-                                  d['productName']?.toString() ?? 'Product';
-                              final mode = d['paymentMode']?.toString() ?? '';
-                              final meta = mode.isEmpty
-                                  ? '$billNum · $when'
-                                  : '$billNum · $when · $mode';
-                              return _BillRow(
-                                '$vehicle · $prod',
-                                meta,
-                                money(toNum(d['total'])),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 8),
-                        ],
+                      ListenableBuilder(
+                        listenable: widget.dateFilter,
+                        builder: (context, _) {
+                          final filteredBills = allBills
+                              .where(
+                                (d) => widget.dateFilter.matchesTimestamp(
+                                  d.data()['createdAt'],
+                                ),
+                              )
+                              .toList();
+                          num filteredTotal = 0;
+                          for (final d in filteredBills) {
+                            filteredTotal += toNum(d.data()['total']);
+                          }
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Wash bills',
+                                    style: AppTheme.title(16),
+                                  ),
+                                  Text(
+                                    '${filteredBills.length} '
+                                    '${filteredBills.length == 1 ? 'bill' : 'bills'} '
+                                    '· ${money(filteredTotal)}',
+                                    style: AppTheme.body(12),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              if (billSnap.hasError)
+                                Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Text('${billSnap.error}'),
+                                )
+                              else if (!billSnap.hasData)
+                                const Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Center(
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                )
+                              else if (filteredBills.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 28),
+                                  child: EmptyState(
+                                    icon: Icons.receipt_long_outlined,
+                                    text: 'No bills for selected date',
+                                  ),
+                                )
+                              else
+                                for (int i = 0; i < filteredBills.length; i++) ...[
+                                  Builder(
+                                    builder: (_) {
+                                      final d = filteredBills[i].data();
+                                      final ts = d['createdAt'];
+                                      final when = ts is Timestamp
+                                          ? fmtTime(ts.toDate().toLocal())
+                                          : 'Just now';
+                                      final billNum =
+                                          d['billNo']?.toString() ??
+                                          '#BILL-${(filteredBills.length - i).toString().padLeft(3, '0')}';
+                                      final vehicle =
+                                          d['vehicle']?.toString() ??
+                                          d['accountName']?.toString() ??
+                                          'Walk-in';
+                                      final prod =
+                                          d['productName']?.toString() ??
+                                          'Product';
+                                      final mode =
+                                          d['paymentMode']?.toString() ?? '';
+                                      final meta = mode.isEmpty
+                                          ? '$billNum · $when'
+                                          : '$billNum · $when · $mode';
+                                      return _BillRow(
+                                        '$vehicle · $prod',
+                                        meta,
+                                        money(toNum(d['total'])),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 8),
+                                ],
+                            ],
+                          );
+                        },
+                      ),
                     ],
                   );
                 },
