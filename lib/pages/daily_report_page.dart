@@ -91,12 +91,18 @@ class _DailyReportPageState extends State<DailyReportPage> {
                             ),
                           )
                           .toList();
-                      final expDocs = expSnap.data!.docs
+                      final allOutflowDocs = expSnap.data!.docs
                           .where(
                             (d) => _filter.matchesTimestamp(
                               d.data()['createdAt'],
                             ),
                           )
+                          .toList();
+                      final expDocs = allOutflowDocs
+                          .where((d) => d.data()['kind'] != 'purchase')
+                          .toList();
+                      final purchaseDocs = allOutflowDocs
+                          .where((d) => d.data()['kind'] == 'purchase')
                           .toList();
                       final pendingCredits =
                           creditSnap.data!.docs
@@ -132,15 +138,19 @@ class _DailyReportPageState extends State<DailyReportPage> {
                           )
                           .toList();
 
-                      num totalSales = 0;
+                      num collectedSales = 0;
                       num totalExpenses = 0;
+                      num totalPurchases = 0;
                       num totalPendingCredits = 0;
                       num totalWaived = 0;
                       for (final d in salesDocs) {
-                        totalSales += toNum(d.data()['total']);
+                        collectedSales += toNum(d.data()['total']);
                       }
                       for (final d in expDocs) {
                         totalExpenses += toNum(d.data()['amount']);
+                      }
+                      for (final d in purchaseDocs) {
+                        totalPurchases += toNum(d.data()['amount']);
                       }
                       for (final d in pendingCredits) {
                         totalPendingCredits += toNum(d.data()['dueAmount']);
@@ -148,7 +158,9 @@ class _DailyReportPageState extends State<DailyReportPage> {
                       for (final d in waivedCredits) {
                         totalWaived += toNum(d.data()['waivedAmount']);
                       }
-                      final netCash = totalSales - totalExpenses;
+                      final totalSales = collectedSales + totalPendingCredits;
+                      final netCash =
+                          collectedSales - totalExpenses - totalPurchases;
 
                       // Group sales by productName
                       final groupedSales =
@@ -196,12 +208,23 @@ class _DailyReportPageState extends State<DailyReportPage> {
                                   mainAxisAlignment:
                                       MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text(
-                                      'Net cash today',
-                                      style: AppTheme.label(
-                                        12,
-                                        color: AppColors.textSecondary,
-                                      ),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Net cash today',
+                                          style: AppTheme.label(
+                                            12,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Settled only · credits added after '
+                                          'settlement',
+                                          style: AppTheme.body(11),
+                                        ),
+                                      ],
                                     ),
                                     Text(
                                       money(netCash),
@@ -233,14 +256,14 @@ class _DailyReportPageState extends State<DailyReportPage> {
                                       AppColors.error,
                                     ),
                                     _ReportCol(
-                                      'Credits due',
-                                      money(totalPendingCredits),
-                                      AppColors.primary,
+                                      'Purchases',
+                                      money(totalPurchases),
+                                      AppColors.info,
                                     ),
                                     _ReportCol(
-                                      'Waived',
-                                      money(totalWaived),
-                                      AppColors.textSecondary,
+                                      'Credits',
+                                      money(totalPendingCredits),
+                                      AppColors.primary,
                                     ),
                                   ],
                                 ),
@@ -255,8 +278,9 @@ class _DailyReportPageState extends State<DailyReportPage> {
                             children: [
                               for (final t in [
                                 ('sales', 'Sales (${salesDocs.length})'),
-                                ('expenses', 'Expenses (${expDocs.length})'),
                                 ('credits', 'Credits (${pendingCredits.length})'),
+                                ('expenses', 'Expenses (${expDocs.length})'),
+                                ('purchases', 'Purchases (${purchaseDocs.length})'),
                                 ('waived', 'Waived (${waivedCredits.length})'),
                               ]) ...[
                                 ChoiceChip(
@@ -286,14 +310,14 @@ class _DailyReportPageState extends State<DailyReportPage> {
                         ),
                         const SizedBox(height: 12),
                         if (_tab == 'sales') ...[
-                          if (groupedSales.isEmpty)
+                          if (groupedSales.isEmpty && pendingCredits.isEmpty)
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 28),
                               child: Center(
                                 child: Text('No sales recorded today yet'),
                               ),
                             )
-                          else
+                          else ...[
                             for (final e in groupedSales.entries) ...[
                               _ReportRow(
                                 '${e.key} (${e.value.bills} '
@@ -306,6 +330,17 @@ class _DailyReportPageState extends State<DailyReportPage> {
                               ),
                               const SizedBox(height: 8),
                             ],
+                            if (pendingCredits.isNotEmpty) ...[
+                              _ReportRow(
+                                'Credited wash bills (${pendingCredits.length} '
+                                '${pendingCredits.length == 1 ? 'bill' : 'bills'})',
+                                '${pendingCredits.map((d) => d.data()['billNo'] ?? '#BILL').take(3).join(', ')} · Credit (not in net)',
+                                money(totalPendingCredits),
+                                AppColors.primary,
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                          ],
                         ] else if (_tab == 'expenses') ...[
                           if (expDocs.isEmpty)
                             const Padding(
@@ -347,7 +382,46 @@ class _DailyReportPageState extends State<DailyReportPage> {
                               CreditCardTile(creditDoc: doc),
                               const SizedBox(height: 8),
                             ],
+                        ] else if (_tab == 'purchases') ...[
+                          if (purchaseDocs.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text('No purchases recorded yet'),
+                              ),
+                            )
+                          else
+                            for (final d in purchaseDocs) ...[
+                              Builder(
+                                builder: (_) {
+                                  final data = d.data();
+                                  final ts = data['createdAt'];
+                                  final note = data['note']?.toString() ?? '';
+                                  final when = ts is Timestamp
+                                      ? fmtTime(ts.toDate().toLocal())
+                                      : 'Today';
+                                  return _ReportRow(
+                                    data['category']?.toString() ?? 'Purchase',
+                                    note.isEmpty ? when : '$when · $note',
+                                    money(toNum(data['amount'])),
+                                    AppColors.textPrimary,
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                            ],
                         ] else ...[
+                          if (totalWaived > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Text(
+                                'Total waived: ${money(totalWaived)}',
+                                style: AppTheme.label(
+                                  13,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ),
                           if (waivedCredits.isEmpty)
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 28),

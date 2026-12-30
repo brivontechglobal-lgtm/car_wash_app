@@ -247,6 +247,14 @@ class _LicenseGateState extends State<LicenseGate> {
             : 0;
         return MainShell(
           user: widget.user,
+          userName: (data['name']?.toString().trim().isNotEmpty ?? false)
+              ? data['name'].toString().trim()
+              : (widget.user.displayName?.trim().isNotEmpty ?? false)
+              ? widget.user.displayName!.trim()
+              : (widget.user.email ?? 'there').split('@').first,
+          shopName: (data['shopName']?.toString().trim().isNotEmpty ?? false)
+              ? data['shopName'].toString().trim()
+              : 'Ikigai Car Wash',
           licenseExpiresAt: expires.toDate(),
           planDays: planDays,
           extensionDays: extensionDays,

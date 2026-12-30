@@ -4,6 +4,7 @@ class DashboardPage extends StatelessWidget {
   const DashboardPage({
     super.key,
     required this.user,
+    required this.userName,
     required this.licenseExpiresAt,
     required this.planDays,
     required this.extensionDays,
@@ -12,6 +13,7 @@ class DashboardPage extends StatelessWidget {
   });
 
   final User user;
+  final String userName;
   final DateTime licenseExpiresAt;
   final int planDays;
   final int extensionDays;
@@ -20,7 +22,7 @@ class DashboardPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = (user.email ?? 'there').split('@').first;
+    final name = userName;
     final db = FirebaseFirestore.instance;
     final remainingDays = math.max(
       0,
@@ -121,10 +123,14 @@ class DashboardPage extends StatelessWidget {
                     .orderBy('createdAt', descending: true)
                     .snapshots(),
                 builder: (context, exp) {
+                  return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                    stream: db.collection('credits').snapshots(),
+                    builder: (context, creditSnap) {
                   return ListenableBuilder(
                     listenable: dateFilter,
                     builder: (context, _) {
-                      num income = 0;
+                      num collectedSales = 0;
+                      num pendingCreditDue = 0;
                       num expense = 0;
                       final salesDocs = (sales.data?.docs ?? const [])
                           .where(
@@ -140,17 +146,39 @@ class DashboardPage extends StatelessWidget {
                             ),
                           )
                           .toList();
-                      final bills = salesDocs.length;
-                      final expenseCount = expenseDocs.length;
+                      final pendingCredits = (creditSnap.data?.docs ?? const [])
+                          .where(
+                            (d) =>
+                                (d.data()['status'] ?? 'pending') ==
+                                    'pending' &&
+                                dateFilter.matchesTimestamp(
+                                  d.data()['createdAt'],
+                                ),
+                          )
+                          .toList();
 
+                      int fullCreditBills = 0;
+                      for (final d in pendingCredits) {
+                        pendingCreditDue += toNum(d.data()['dueAmount']);
+                        if (toNum(d.data()['paidAmount']) == 0) {
+                          fullCreditBills++;
+                        }
+                      }
+                      int paidBills = 0;
                       for (final d in salesDocs) {
-                        income += toNum(d.data()['total']);
+                        collectedSales += toNum(d.data()['total']);
+                        if (d.data()['isCreditSettlement'] != true) {
+                          paidBills++;
+                        }
                       }
                       for (final d in expenseDocs) {
                         expense += toNum(d.data()['amount']);
                       }
 
-                      final net = income - expense;
+                      final income = collectedSales + pendingCreditDue;
+                      final bills = paidBills + fullCreditBills;
+                      final expenseCount = expenseDocs.length;
+                      final net = collectedSales - expense;
                       final avgBill =
                           bills == 0 ? 0 : (income / bills).round();
                       final netColor = net >= 0
@@ -244,12 +272,22 @@ class DashboardPage extends StatelessWidget {
                                           color: netColor,
                                         ),
                                         const SizedBox(width: 8),
-                                        Text(
-                                          'Net today',
-                                          style: AppTheme.label(
-                                            12,
-                                            color: AppColors.textSecondary,
-                                          ),
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Net today',
+                                              style: AppTheme.label(
+                                                12,
+                                                color: AppColors.textSecondary,
+                                              ),
+                                            ),
+                                            Text(
+                                              'Settled only · excl. credits',
+                                              style: AppTheme.body(11),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),
@@ -301,6 +339,8 @@ class DashboardPage extends StatelessWidget {
                         ),
                       ),
                     ],
+                  );
+                    },
                   );
                     },
                   );

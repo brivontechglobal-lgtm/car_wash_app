@@ -4,12 +4,16 @@ class MorePage extends StatelessWidget {
   const MorePage({
     super.key,
     required this.user,
+    required this.userName,
+    required this.shopName,
     required this.licenseExpiresAt,
     required this.planDays,
     required this.extensionDays,
   });
 
   final User user;
+  final String userName;
+  final String shopName;
   final DateTime licenseExpiresAt;
   final int planDays;
   final int extensionDays;
@@ -17,7 +21,7 @@ class MorePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final email = user.email ?? 'User';
-    final name = email.split('@').first;
+    final name = userName;
     final remaining = math.max(
       0,
       licenseExpiresAt.difference(DateTime.now()).inDays,
@@ -54,7 +58,7 @@ class MorePage extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'CarWash Management',
+                          shopName,
                           style: AppTheme.title(16),
                         ),
                         Text(

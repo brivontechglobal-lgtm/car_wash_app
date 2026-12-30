@@ -866,10 +866,88 @@ class _BillingPageState extends State<BillingPage> {
                                 ),
                               )
                               .toList();
+                          final filteredCreditBills = allCredits
+                              .where(
+                                (d) =>
+                                    (d.data()['status'] ?? 'pending') ==
+                                        'pending' &&
+                                    widget.dateFilter.matchesTimestamp(
+                                      d.data()['createdAt'],
+                                    ),
+                              )
+                              .toList();
+
+                          final billRows =
+                              <({
+                                String title,
+                                String meta,
+                                String amount,
+                                DateTime at,
+                                bool isCredit,
+                              })>[];
                           num filteredTotal = 0;
-                          for (final d in filteredBills) {
-                            filteredTotal += toNum(d.data()['total']);
+                          int billCount = 0;
+
+                          for (int i = 0; i < filteredBills.length; i++) {
+                            final d = filteredBills[i].data();
+                            final total = toNum(d['total']);
+                            filteredTotal += total;
+                            if (d['isCreditSettlement'] != true) billCount++;
+                            final ts = d['createdAt'];
+                            final at = ts is Timestamp
+                                ? ts.toDate()
+                                : DateTime.now();
+                            final when = fmtTime(at.toLocal());
+                            final billNum =
+                                d['billNo']?.toString() ??
+                                '#BILL-${(filteredBills.length - i).toString().padLeft(3, '0')}';
+                            final vehicle =
+                                d['vehicle']?.toString() ??
+                                d['accountName']?.toString() ??
+                                'Walk-in';
+                            final prod =
+                                d['productName']?.toString() ?? 'Product';
+                            final mode = d['paymentMode']?.toString() ?? '';
+                            billRows.add((
+                              title: '$vehicle · $prod',
+                              meta: mode.isEmpty
+                                  ? '$billNum · $when'
+                                  : '$billNum · $when · $mode',
+                              amount: money(total),
+                              at: at,
+                              isCredit: false,
+                            ));
                           }
+
+                          for (final c in filteredCreditBills) {
+                            final d = c.data();
+                            final due = toNum(d['dueAmount']);
+                            filteredTotal += due;
+                            if (toNum(d['paidAmount']) == 0) billCount++;
+                            final ts = d['createdAt'];
+                            final at = ts is Timestamp
+                                ? ts.toDate()
+                                : DateTime.now();
+                            final when = fmtTime(at.toLocal());
+                            final billNum = d['billNo']?.toString() ?? '#BILL';
+                            final vehicle =
+                                d['vehicle']?.toString() ??
+                                d['customer']?.toString() ??
+                                'Walk-in';
+                            final prod =
+                                d['productName']?.toString() ?? 'Product';
+                            billRows.add((
+                              title: '$vehicle · $prod',
+                              meta:
+                                  '$billNum · $when · Credit ${money(due)} '
+                                  '(not in net)',
+                              amount: money(due),
+                              at: at,
+                              isCredit: true,
+                            ));
+                          }
+
+                          billRows.sort((a, b) => b.at.compareTo(a.at));
 
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -883,8 +961,8 @@ class _BillingPageState extends State<BillingPage> {
                                     style: AppTheme.title(16),
                                   ),
                                   Text(
-                                    '${filteredBills.length} '
-                                    '${filteredBills.length == 1 ? 'bill' : 'bills'} '
+                                    '$billCount '
+                                    '${billCount == 1 ? 'bill' : 'bills'} '
                                     '· ${money(filteredTotal)}',
                                     style: AppTheme.body(12),
                                   ),
@@ -903,7 +981,7 @@ class _BillingPageState extends State<BillingPage> {
                                     child: CircularProgressIndicator(),
                                   ),
                                 )
-                              else if (filteredBills.isEmpty)
+                              else if (billRows.isEmpty)
                                 const Padding(
                                   padding: EdgeInsets.symmetric(vertical: 28),
                                   child: EmptyState(
@@ -912,35 +990,12 @@ class _BillingPageState extends State<BillingPage> {
                                   ),
                                 )
                               else
-                                for (int i = 0; i < filteredBills.length; i++) ...[
-                                  Builder(
-                                    builder: (_) {
-                                      final d = filteredBills[i].data();
-                                      final ts = d['createdAt'];
-                                      final when = ts is Timestamp
-                                          ? fmtTime(ts.toDate().toLocal())
-                                          : 'Just now';
-                                      final billNum =
-                                          d['billNo']?.toString() ??
-                                          '#BILL-${(filteredBills.length - i).toString().padLeft(3, '0')}';
-                                      final vehicle =
-                                          d['vehicle']?.toString() ??
-                                          d['accountName']?.toString() ??
-                                          'Walk-in';
-                                      final prod =
-                                          d['productName']?.toString() ??
-                                          'Product';
-                                      final mode =
-                                          d['paymentMode']?.toString() ?? '';
-                                      final meta = mode.isEmpty
-                                          ? '$billNum · $when'
-                                          : '$billNum · $when · $mode';
-                                      return _BillRow(
-                                        '$vehicle · $prod',
-                                        meta,
-                                        money(toNum(d['total'])),
-                                      );
-                                    },
+                                for (final row in billRows) ...[
+                                  _BillRow(
+                                    row.title,
+                                    row.meta,
+                                    row.amount,
+                                    isCredit: row.isCredit,
                                   ),
                                   const SizedBox(height: 8),
                                 ],
@@ -1040,11 +1095,17 @@ class _BillingPageState extends State<BillingPage> {
 }
 
 class _BillRow extends StatelessWidget {
-  const _BillRow(this.title, this.meta, this.amount);
+  const _BillRow(
+    this.title,
+    this.meta,
+    this.amount, {
+    this.isCredit = false,
+  });
 
   final String title;
   final String meta;
   final String amount;
+  final bool isCredit;
 
   @override
   Widget build(BuildContext context) {
@@ -1057,12 +1118,12 @@ class _BillRow extends StatelessWidget {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: AppColors.salesBg,
+                color: isCredit ? AppColors.primarySoft : AppColors.salesBg,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(
-                Icons.directions_car_outlined,
-                color: AppColors.salesBadgeInk,
+              child: Icon(
+                isCredit ? Icons.schedule : Icons.directions_car_outlined,
+                color: isCredit ? AppColors.primary : AppColors.salesBadgeInk,
                 size: 20,
               ),
             ),
@@ -1087,7 +1148,10 @@ class _BillRow extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               amount,
-              style: AppTheme.title(16, color: AppColors.salesInk),
+              style: AppTheme.title(
+                16,
+                color: isCredit ? AppColors.primary : AppColors.salesInk,
+              ),
             ),
           ],
         ),

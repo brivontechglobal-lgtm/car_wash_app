@@ -88,7 +88,7 @@ class _AccountsPageState extends State<AccountsPage> {
                       return ListenableBuilder(
                         listenable: widget.dateFilter,
                         builder: (context, _) {
-                      num totalSales = 0;
+                      num collectedSales = 0;
                       num totalExpenses = 0;
                       num totalPurchases = 0;
                       num pendingCreditsTotal = 0;
@@ -111,7 +111,7 @@ class _AccountsPageState extends State<AccountsPage> {
                           continue;
                         }
                         final total = toNum(data['total']);
-                        totalSales += total;
+                        collectedSales += total;
                         final ts = data['createdAt'];
                         final at = ts is Timestamp
                             ? ts.toDate()
@@ -165,10 +165,6 @@ class _AccountsPageState extends State<AccountsPage> {
                         ));
                       }
 
-                      ledger.sort((a, b) => b.at.compareTo(a.at));
-                      final visible = _filter == 'all'
-                          ? ledger
-                          : ledger.where((e) => e.kind == _filter).toList();
                       final customers = acctSnap.data?.docs ?? const [];
 
                       final allCredits =
@@ -196,19 +192,64 @@ class _AccountsPageState extends State<AccountsPage> {
                           });
 
                       int pendingCount = 0;
+                      num datedPendingCreditDue = 0;
                       num waivedTotal = 0;
                       final waivedCredits =
                           <QueryDocumentSnapshot<Map<String, dynamic>>>[];
                       for (final c in allCredits) {
-                        final st = c.data()['status'] ?? 'pending';
+                        final data = c.data();
+                        final st = data['status'] ?? 'pending';
                         if (st == 'pending') {
                           pendingCount++;
-                          pendingCreditsTotal += toNum(c.data()['dueAmount']);
+                          final due = toNum(data['dueAmount']);
+                          pendingCreditsTotal += due;
+                          if (widget.dateFilter.matchesTimestamp(
+                            data['createdAt'],
+                          )) {
+                            datedPendingCreditDue += due;
+                            final ts = data['createdAt'];
+                            final at = ts is Timestamp
+                                ? ts.toDate()
+                                : DateTime.now();
+                            final billNo = data['billNo']?.toString() ?? '#BILL';
+                            final vehicle =
+                                data['vehicle']?.toString() ??
+                                data['customer']?.toString() ??
+                                'Walk-in';
+                            ledger.add((
+                              kind: 'credit',
+                              title:
+                                  '${data['productName'] ?? 'Wash'} · $vehicle',
+                              meta:
+                                  'Credit · $billNo · ${fmtTime(at.toLocal())} · '
+                                  '${money(due)} due',
+                              amount: money(due),
+                              at: at,
+                            ));
+                          }
                         } else if (st == 'waived') {
                           waivedCredits.add(c);
-                          waivedTotal += toNum(c.data()['waivedAmount']);
+                          waivedTotal += toNum(data['waivedAmount']);
                         }
                       }
+
+                      final totalSales = collectedSales + datedPendingCreditDue;
+                      final netCash =
+                          collectedSales - totalExpenses - totalPurchases;
+                      ledger.sort((a, b) => b.at.compareTo(a.at));
+                      final visible = _filter == 'all'
+                          ? ledger
+                          : (_filter == 'sale'
+                                ? ledger
+                                      .where(
+                                        (e) =>
+                                            e.kind == 'sale' ||
+                                            e.kind == 'credit',
+                                      )
+                                      .toList()
+                                : ledger
+                                      .where((e) => e.kind == _filter)
+                                      .toList());
 
                       return ListView(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
@@ -255,6 +296,49 @@ class _AccountsPageState extends State<AccountsPage> {
                                 ),
                               ),
                             ],
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceMuted,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Net cash (settled)',
+                                        style: AppTheme.label(14),
+                                      ),
+                                      Text(
+                                        'Credits count in net only after '
+                                        'settlement',
+                                        style: AppTheme.body(12),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  money(netCash),
+                                  style: AppTheme.title(
+                                    18,
+                                    color: netCash >= 0
+                                        ? AppColors.salesInk
+                                        : AppColors.error,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                           const SizedBox(height: 10),
                           Card(
@@ -711,7 +795,9 @@ class _AccountsPageState extends State<AccountsPage> {
                                           16,
                                           color: e.kind == 'sale'
                                               ? AppColors.salesInk
-                                              : AppColors.error,
+                                              : (e.kind == 'credit'
+                                                    ? AppColors.primary
+                                                    : AppColors.error),
                                         ),
                                       ),
                                     ],

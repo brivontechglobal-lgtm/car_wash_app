@@ -851,6 +851,7 @@ class _MainShellState extends State<MainShell> {
     final pages = <Widget>[
       DashboardPage(
         user: widget.user,
+        userName: widget.userName,
         licenseExpiresAt: widget.licenseExpiresAt,
         planDays: widget.planDays,
         extensionDays: widget.extensionDays,
@@ -862,6 +863,8 @@ class _MainShellState extends State<MainShell> {
       AccountsPage(dateFilter: _dateFilter),
       MorePage(
         user: widget.user,
+        userName: widget.userName,
+        shopName: widget.shopName,
         licenseExpiresAt: widget.licenseExpiresAt,
         planDays: widget.planDays,
         extensionDays: widget.extensionDays,
@@ -906,12 +909,15 @@ class _MainShellState extends State<MainShell> {
                     ),
                     if (extended) ...[
                       const SizedBox(width: 10),
-                      const Text(
-                        'CarWash',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
+                      Flexible(
+                        child: Text(
+                          widget.shopName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
                       ),
                     ],
